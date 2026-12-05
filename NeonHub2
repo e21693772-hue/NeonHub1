@@ -1,0 +1,877 @@
+--[[
+    NEON HUB v5.3.1 PREMIUM - ALL IN ONE
+    Single LocalScript for your own Roblox Studio game.
+    Install: StarterPlayer > StarterPlayerScripts > LocalScript
+
+    IMPORTANT:
+    - The key gate is a local demo gate, NOT secure authentication.
+    - Movement / abilities are local testing controls. In a multiplayer release,
+      validate abilities and movement on the server.
+]]
+
+--==============================================================
+-- CONFIG
+--==============================================================
+local CONFIG = {
+    Key = "NEON-2026",
+    AllowedUserId = 0, -- 0 = any user; otherwise put your Roblox UserId here
+    ExpiresAt = 0,      -- 0 = no expiry; otherwise Unix timestamp
+    ToggleKey = Enum.KeyCode.Delete,
+    Accent = Color3.fromRGB(159, 83, 255),
+    AccentLight = Color3.fromRGB(199, 153, 255),
+    Background = Color3.fromRGB(12, 10, 18),
+    Panel = Color3.fromRGB(22, 18, 32),
+    Panel2 = Color3.fromRGB(34, 27, 49),
+    Text = Color3.fromRGB(243, 238, 250),
+    Muted = Color3.fromRGB(157, 147, 174),
+    Green = Color3.fromRGB(105, 235, 165),
+    Red = Color3.fromRGB(255, 91, 112),
+}
+
+--==============================================================
+-- SERVICES / CLEANUP OLD COPY
+--==============================================================
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+local TweenService = game:GetService("TweenService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local oldGui = playerGui:FindFirstChild("NeonHub")
+if oldGui then oldGui:Destroy() end
+
+local connections = {}
+local function connect(signal, callback)
+    local c = signal:Connect(callback)
+    table.insert(connections, c)
+    return c
+end
+
+local state = {
+    opened = false,
+    minimized = false,
+    fly = false,
+    lowEffects = false,
+    weather = "ORIGINAL",
+    rainEnabled = false,
+    stormToken = 0,
+    testFolders = {},
+    originalFOV = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70,
+    originalLighting = {
+        ClockTime = Lighting.ClockTime,
+        Brightness = Lighting.Brightness,
+        ExposureCompensation = Lighting.ExposureCompensation,
+        GlobalShadows = Lighting.GlobalShadows,
+        Ambient = Lighting.Ambient,
+        OutdoorAmbient = Lighting.OutdoorAmbient,
+        FogColor = Lighting.FogColor,
+        FogStart = Lighting.FogStart,
+        FogEnd = Lighting.FogEnd,
+    },
+}
+
+local function character()
+    return player.Character
+end
+local function humanoid()
+    local c = character()
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function root()
+    local c = character()
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+--==============================================================
+-- GUI ROOT
+--==============================================================
+local gui = Instance.new("ScreenGui")
+gui.Name = "NeonHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Enabled = true
+gui.Parent = playerGui
+
+local function round(obj, radius)
+    local u = Instance.new("UICorner")
+    u.CornerRadius = UDim.new(0, radius or 9)
+    u.Parent = obj
+    return u
+end
+
+local function outline(obj, color, thickness, transparency)
+    local s = Instance.new("UIStroke")
+    s.Color = color or CONFIG.Accent
+    s.Thickness = thickness or 1
+    s.Transparency = transparency or 0
+    s.Parent = obj
+    return s
+end
+
+local function label(parent, text, size, pos, textSize, color, bold)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Size = size
+    l.Position = pos
+    l.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+    l.Text = text
+    l.TextSize = textSize or 13
+    l.TextColor3 = color or CONFIG.Text
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Center
+    l.TextWrapped = true
+    l.Parent = parent
+    return l
+end
+
+local function button(parent, text, callback, height)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, height or 36)
+    b.BackgroundColor3 = CONFIG.Panel2
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Text = text
+    b.TextColor3 = CONFIG.Text
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamMedium
+    b.Parent = parent
+    round(b, 8)
+    outline(b, CONFIG.Accent, 1, 0.72)
+    b.MouseEnter:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.13), {BackgroundColor3 = Color3.fromRGB(54, 39, 77)}):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.13), {BackgroundColor3 = CONFIG.Panel2}):Play()
+    end)
+    if callback then b.Activated:Connect(callback) end
+    return b
+end
+
+local function section(parent, text)
+    local l = label(parent, text, UDim2.new(1, 0, 0, 24), UDim2.new(), 11, CONFIG.AccentLight, true)
+    l.LayoutOrder = 0
+    return l
+end
+
+local function input(parent, placeholder, initial)
+    local t = Instance.new("TextBox")
+    t.Size = UDim2.new(1, 0, 0, 36)
+    t.BackgroundColor3 = CONFIG.Panel2
+    t.BorderSizePixel = 0
+    t.Text = tostring(initial or "")
+    t.PlaceholderText = placeholder
+    t.PlaceholderColor3 = CONFIG.Muted
+    t.TextColor3 = CONFIG.Text
+    t.TextSize = 12
+    t.Font = Enum.Font.Gotham
+    t.ClearTextOnFocus = false
+    t.Parent = parent
+    round(t, 8)
+    outline(t, CONFIG.Accent, 1, 0.78)
+    return t
+end
+
+local function scroll(parent)
+    local sf = Instance.new("ScrollingFrame")
+    sf.Size = UDim2.new(1, -22, 1, -56)
+    sf.Position = UDim2.new(0, 11, 0, 46)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 3
+    sf.ScrollBarImageColor3 = CONFIG.Accent
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new()
+    sf.Parent = parent
+    local list = Instance.new("UIListLayout")
+    list.Padding = UDim.new(0, 8)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Parent = sf
+    return sf
+end
+
+local function toggle(parent, title, initial, callback)
+    local value = initial == true
+    local b
+    local function refresh()
+        b.Text = title .. "     " .. (value and "[ ON ]" or "[ OFF ]")
+        b.TextColor3 = value and CONFIG.AccentLight or CONFIG.Text
+    end
+    b = button(parent, "", function()
+        value = not value
+        refresh()
+        if callback then callback(value) end
+    end)
+    refresh()
+    return {
+        Set = function(v, silent)
+            value = v == true
+            refresh()
+            if callback and not silent then callback(value) end
+        end,
+        Get = function() return value end,
+        Button = b,
+    }
+end
+
+--==============================================================
+-- NOTIFICATIONS
+--==============================================================
+local toastHolder = Instance.new("Frame")
+toastHolder.Size = UDim2.new(0, 270, 0, 180)
+toastHolder.Position = UDim2.new(1, -284, 0, 18)
+toastHolder.BackgroundTransparency = 1
+toastHolder.Parent = gui
+local toastList = Instance.new("UIListLayout")
+toastList.Padding = UDim.new(0, 7)
+toastList.HorizontalAlignment = Enum.HorizontalAlignment.Right
+toastList.Parent = toastHolder
+
+local function notify(title, message)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, 54)
+    f.BackgroundColor3 = CONFIG.Panel
+    f.BorderSizePixel = 0
+    f.Parent = toastHolder
+    round(f, 9)
+    outline(f, CONFIG.Accent, 1, 0.25)
+    label(f, title, UDim2.new(1, -18, 0, 21), UDim2.new(0, 10, 0, 4), 12, CONFIG.AccentLight, true)
+    label(f, message, UDim2.new(1, -18, 0, 21), UDim2.new(0, 10, 0, 27), 10, CONFIG.Text)
+    task.delay(3, function()
+        if f.Parent then f:Destroy() end
+    end)
+end
+
+--==============================================================
+-- MAIN WINDOW / DRAG / MINIMIZE
+--==============================================================
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.new(0, 720, 0, 480)
+main.Position = UDim2.new(0.5, -360, 0.5, -240)
+main.BackgroundColor3 = CONFIG.Background
+main.BorderSizePixel = 0
+main.Visible = false
+main.Parent = gui
+round(main, 14)
+outline(main, CONFIG.Accent, 1.4, 0.15)
+
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, 0, 0, 49)
+top.BackgroundColor3 = CONFIG.Panel
+top.BorderSizePixel = 0
+top.Parent = main
+round(top, 14)
+local topMask = Instance.new("Frame")
+topMask.Size = UDim2.new(1, 0, 0, 14)
+topMask.Position = UDim2.new(0, 0, 1, -14)
+topMask.BackgroundColor3 = CONFIG.Panel
+topMask.BorderSizePixel = 0
+topMask.Parent = top
+label(top, "NEON HUB", UDim2.new(0, 150, 1, 0), UDim2.new(0, 18, 0, 0), 17, CONFIG.AccentLight, true)
+label(top, "PREMIUM  /  SUPERHERO DEVELOPMENT", UDim2.new(0, 330, 1, 0), UDim2.new(0, 145, 0, 0), 9, CONFIG.Muted)
+
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Size = UDim2.new(1, 0, 1, -49)
+content.Position = UDim2.new(0, 0, 0, 49)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+local minimized = false
+local minimizeButton
+minimizeButton = button(top, "—", function()
+    minimized = not minimized
+    content.Visible = not minimized
+    main.Size = minimized and UDim2.new(0, 720, 0, 49) or UDim2.new(0, 720, 0, 480)
+    minimizeButton.Text = minimized and "+" or "—"
+end, 29)
+minimizeButton.Size = UDim2.new(0, 34, 0, 29)
+minimizeButton.Position = UDim2.new(1, -78, 0, 10)
+local hideButton = button(top, "×", function()
+    gui.Enabled = false
+end, 29)
+hideButton.Size = UDim2.new(0, 34, 0, 29)
+hideButton.Position = UDim2.new(1, -39, 0, 10)
+hideButton.TextColor3 = CONFIG.Red
+
+-- Drag only from the header; controls remain clickable.
+do
+    local dragging, dragInput, dragStart, startPos
+    top.InputBegan:Connect(function(inputObject)
+        if inputObject.UserInputType == Enum.UserInputType.MouseButton1 or inputObject.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = inputObject.Position
+            startPos = main.Position
+            inputObject.Changed:Connect(function()
+                if inputObject.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    top.InputChanged:Connect(function(inputObject)
+        if inputObject.UserInputType == Enum.UserInputType.MouseMovement or inputObject.UserInputType == Enum.UserInputType.Touch then
+            dragInput = inputObject
+        end
+    end)
+    connect(UserInputService.InputChanged, function(inputObject)
+        if dragging and inputObject == dragInput then
+            local delta = inputObject.Position - dragStart
+            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+local sidebar = Instance.new("Frame")
+sidebar.Size = UDim2.new(0, 158, 1, 0)
+sidebar.BackgroundColor3 = CONFIG.Panel
+sidebar.BorderSizePixel = 0
+sidebar.Parent = content
+local sideList = Instance.new("UIListLayout")
+sideList.Padding = UDim.new(0, 7)
+sideList.SortOrder = Enum.SortOrder.LayoutOrder
+sideList.Parent = sidebar
+local sidePad = Instance.new("UIPadding")
+sidePad.PaddingTop = UDim.new(0, 13)
+sidePad.PaddingLeft = UDim.new(0, 10)
+sidePad.PaddingRight = UDim.new(0, 10)
+sidePad.Parent = sidebar
+
+local pageArea = Instance.new("Frame")
+pageArea.Size = UDim2.new(1, -168, 1, 0)
+pageArea.Position = UDim2.new(0, 168, 0, 0)
+pageArea.BackgroundTransparency = 1
+pageArea.Parent = content
+local pageTitle = label(pageArea, "HOME", UDim2.new(1, -20, 0, 29), UDim2.new(0, 10, 0, 8), 15, CONFIG.Text, true)
+local pageHolder = Instance.new("Frame")
+pageHolder.Size = UDim2.new(1, 0, 1, -42)
+pageHolder.Position = UDim2.new(0, 0, 0, 42)
+pageHolder.BackgroundTransparency = 1
+pageHolder.Parent = pageArea
+
+local pages = {}
+local currentPage = "HOME"
+local function createPage(name)
+    local p = scroll(pageHolder)
+    p.Name = name .. "Page"
+    p.Visible = false
+    pages[name] = p
+    return p
+end
+local function showPage(name)
+    if not pages[name] then return end
+    currentPage = name
+    pageTitle.Text = name
+    for pageName, page in pairs(pages) do
+        page.Visible = (pageName == name)
+    end
+end
+local function addTab(name, icon)
+    local b = button(sidebar, (icon or "") .. "  " .. name, function() showPage(name) end, 36)
+    b.LayoutOrder = #sidebar:GetChildren()
+    return b
+end
+
+--==============================================================
+-- PAGES
+--==============================================================
+local home = createPage("HOME")
+local movement = createPage("MOVEMENT")
+local abilities = createPage("ABILITIES")
+local visuals = createPage("VISUALS")
+local performance = createPage("PERFORMANCE")
+local testLab = createPage("TEST LAB")
+local settings = createPage("SETTINGS")
+
+addTab("HOME", "⌂")
+addTab("MOVEMENT", "➤")
+addTab("ABILITIES", "✦")
+addTab("VISUALS", "◈")
+addTab("PERFORMANCE", "▤")
+addTab("TEST LAB", "⚙")
+addTab("SETTINGS", "☷")
+
+-- HOME
+section(home, "LIVE SYSTEM MONITOR")
+local fpsLabel = label(home, "FPS: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local pingLabel = label(home, "PING: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local memoryLabel = label(home, "MEMORY: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local sessionLabel = label(home, "SESSION: 00:00", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+section(home, "WELCOME, HERO")
+label(home, "Your superhero development control center is ready.", UDim2.new(1, 0, 0, 35), UDim2.new(), 11, CONFIG.Muted)
+local startedAt = os.clock()
+
+-- MOVEMENT
+section(movement, "CHARACTER MOVEMENT")
+local speedBox = input(movement, "WalkSpeed (default 16)", "16")
+button(movement, "APPLY WALK SPEED", function()
+    local h, v = humanoid(), tonumber(speedBox.Text)
+    if h and v then h.WalkSpeed = math.clamp(v, 0, 250); notify("MOVEMENT", "WalkSpeed applied") else notify("ERROR", "Enter a valid number") end
+end)
+local jumpBox = input(movement, "JumpPower (default 50)", "50")
+button(movement, "APPLY JUMP POWER", function()
+    local h, v = humanoid(), tonumber(jumpBox.Text)
+    if h and v then h.UseJumpPower = true; h.JumpPower = math.clamp(v, 0, 300); notify("MOVEMENT", "JumpPower applied") else notify("ERROR", "Enter a valid number") end
+end)
+local dashBox = input(movement, "Dash strength", "85")
+button(movement, "DASH FORWARD", function()
+    local r, v = root(), tonumber(dashBox.Text)
+    if not r or not v then notify("DASH", "Character not ready") return end
+    local camera = workspace.CurrentCamera
+    if camera then r:ApplyImpulse(camera.CFrame.LookVector * math.clamp(v, 0, 250) * r.AssemblyMass) end
+end)
+button(movement, "RESET MOVEMENT", function()
+    local h = humanoid()
+    if h then h.WalkSpeed = 16; h.UseJumpPower = true; h.JumpPower = 50 end
+    notify("MOVEMENT", "Default movement restored")
+end)
+section(movement, "FLIGHT CONTROL")
+local flySpeedBox = input(movement, "Flight speed", "65")
+local flyAttachment, flyVelocity, flyConnection
+local function stopFly(silent)
+    state.fly = false
+    if flyConnection then flyConnection:Disconnect(); flyConnection = nil end
+    if flyVelocity then flyVelocity:Destroy(); flyVelocity = nil end
+    if flyAttachment then flyAttachment:Destroy(); flyAttachment = nil end
+    if not silent then notify("FLIGHT", "Flight disabled") end
+end
+local function startFly()
+    local r = root()
+    if not r then notify("FLIGHT", "Character not ready") return false end
+    stopFly(true)
+    state.fly = true
+    flyAttachment = Instance.new("Attachment")
+    flyAttachment.Name = "NeonHubFlightAttachment"
+    flyAttachment.Parent = r
+    flyVelocity = Instance.new("LinearVelocity")
+    flyVelocity.Name = "NeonHubFlightVelocity"
+    flyVelocity.Attachment0 = flyAttachment
+    flyVelocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    flyVelocity.MaxForce = 1000000
+    flyVelocity.VectorVelocity = Vector3.zero
+    flyVelocity.Parent = r
+    flyConnection = RunService.RenderStepped:Connect(function()
+        if not state.fly or not r.Parent then stopFly(true) return end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local dir = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+        local speed = math.clamp(tonumber(flySpeedBox.Text) or 65, 1, 250)
+        flyVelocity.VectorVelocity = dir.Magnitude > 0 and dir.Unit * speed or Vector3.zero
+    end)
+    notify("FLIGHT", "WASD + Space / Left Ctrl")
+    return true
+end
+local flyToggle
+flyToggle = toggle(movement, "FLY", false, function(on)
+    if on then
+        if not startFly() then flyToggle.Set(false, true) end
+    else
+        stopFly()
+    end
+end)
+
+-- ABILITIES
+section(abilities, "SUPERHERO ABILITY PRESETS")
+label(abilities, "Local character prototypes for testing your own game.", UDim2.new(1, 0, 0, 32), UDim2.new(), 10, CONFIG.Muted)
+button(abilities, "⚡ SUPER SPEED", function()
+    local h = humanoid()
+    if h then h.WalkSpeed = 80; notify("ABILITY", "Super Speed activated") end
+end)
+button(abilities, "⬆ SUPER JUMP", function()
+    local h = humanoid()
+    if h then h.UseJumpPower = true; h.JumpPower = 150; notify("ABILITY", "Super Jump activated") end
+end)
+button(abilities, "💨 QUICK DASH", function()
+    local r = root()
+    if r and workspace.CurrentCamera then r:ApplyImpulse(workspace.CurrentCamera.CFrame.LookVector * 120 * r.AssemblyMass) end
+end)
+button(abilities, "🦸 HERO MODE RESET", function()
+    local h = humanoid()
+    if h then h.WalkSpeed = 16; h.UseJumpPower = true; h.JumpPower = 50 end
+    stopFly(true)
+    flyToggle.Set(false, true)
+    notify("ABILITY", "Hero stats reset")
+end)
+
+--==============================================================
+-- VISUALS / WEATHER PRESETS
+--==============================================================
+section(visuals, "WORLD TIME & ATMOSPHERE")
+local atmosphere = Lighting:FindFirstChild("NeonHub_Atmosphere")
+if not atmosphere then
+    atmosphere = Instance.new("Atmosphere")
+    atmosphere.Name = "NeonHub_Atmosphere"
+    atmosphere.Parent = Lighting
+end
+local colorFx = Lighting:FindFirstChild("NeonHub_Color")
+if not colorFx then
+    colorFx = Instance.new("ColorCorrectionEffect")
+    colorFx.Name = "NeonHub_Color"
+    colorFx.Parent = Lighting
+end
+local bloomFx = Lighting:FindFirstChild("NeonHub_Bloom")
+if not bloomFx then
+    bloomFx = Instance.new("BloomEffect")
+    bloomFx.Name = "NeonHub_Bloom"
+    bloomFx.Parent = Lighting
+end
+-- Always clear blur left behind by an older NEON HUB run.
+-- Only touch effects owned by this hub; leave the game's own effects alone.
+for _, legacyName in ipairs({"NeonHubBlur", "NeonHub_Blur"}) do
+    local oldBlur = Lighting:FindFirstChild(legacyName)
+    if oldBlur and oldBlur:IsA("BlurEffect") then
+        oldBlur.Size = 0
+        oldBlur.Enabled = true
+    end
+end
+
+local blurFx = Lighting:FindFirstChild("NeonHub_Blur")
+if not blurFx then
+    blurFx = Instance.new("BlurEffect")
+    blurFx.Name = "NeonHub_Blur"
+    blurFx.Parent = Lighting
+end
+-- Blur is OFF by default. The VISUALS buttons can enable it deliberately.
+blurFx.Size = 0
+blurFx.Enabled = true
+
+local originalFx = {
+    atmosphere = {Density = atmosphere.Density, Offset = atmosphere.Offset, Haze = atmosphere.Haze, Glare = atmosphere.Glare, Color = atmosphere.Color, Decay = atmosphere.Decay},
+    color = {Brightness = colorFx.Brightness, Contrast = colorFx.Contrast, Saturation = colorFx.Saturation, TintColor = colorFx.TintColor},
+    bloom = {Intensity = bloomFx.Intensity, Size = bloomFx.Size, Threshold = bloomFx.Threshold},
+    blur = 0, -- do not restore a stale blur from a previous run
+}
+
+local presets = {
+    ORIGINAL = {time=state.originalLighting.ClockTime, density=originalFx.atmosphere.Density, haze=originalFx.atmosphere.Haze, bright=originalFx.color.Brightness, contrast=originalFx.color.Contrast, sat=originalFx.color.Saturation, tint=originalFx.color.TintColor, bloom=originalFx.bloom.Intensity},
+    SUNSET = {time=18.4, density=0.28, haze=2, bright=0.04, contrast=0.14, sat=0.22, tint=Color3.fromRGB(255,164,119), bloom=0.55},
+    SUNRISE = {time=6.1, density=0.24, haze=1, bright=0.06, contrast=0.08, sat=0.16, tint=Color3.fromRGB(255,207,166), bloom=0.4},
+    NIGHT = {time=0.2, density=0.42, haze=1.5, bright=-0.08, contrast=0.16, sat=-0.12, tint=Color3.fromRGB(137,151,255), bloom=0.18},
+    RAIN = {time=15.3, density=0.58, haze=2.5, bright=-0.08, contrast=0.12, sat=-0.3, tint=Color3.fromRGB(166,190,224), bloom=0.12},
+    STORM = {time=19.2, density=0.68, haze=3.5, bright=-0.16, contrast=0.2, sat=-0.38, tint=Color3.fromRGB(139,145,192), bloom=0.15},
+    FOG = {time=12, density=0.88, haze=5, bright=0, contrast=-0.12, sat=-0.25, tint=Color3.fromRGB(196,199,211), bloom=0.2},
+    DREAM = {time=21, density=0.32, haze=1, bright=0.1, contrast=0.12, sat=0.35, tint=Color3.fromRGB(206,151,255), bloom=0.8},
+}
+local function tween(obj, duration, props)
+    TweenService:Create(obj, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), props):Play()
+end
+local function setWeather(name)
+    local p = presets[name]
+    if not p then return end
+    state.weather = name
+    tween(Lighting, 2, {ClockTime = p.time})
+    tween(atmosphere, 2, {Density = p.density, Haze = p.haze})
+    tween(colorFx, 2, {Brightness = p.bright, Contrast = p.contrast, Saturation = p.sat, TintColor = p.tint})
+    tween(bloomFx, 2, {Intensity = p.bloom})
+    notify("WEATHER", name .. " preset enabled")
+end
+
+-- Lightweight local rain streaks for RAIN / STORM presets.
+local rainFolder = Instance.new("Folder")
+rainFolder.Name = "NeonHub_LocalRain"
+rainFolder.Parent = workspace
+local rainDrops = {}
+for i = 1, 55 do
+    local drop = Instance.new("Part")
+    drop.Name = "NeonRainDrop"
+    drop.Anchored = true
+    drop.CanCollide = false
+    drop.CanTouch = false
+    drop.CanQuery = false
+    drop.CastShadow = false
+    drop.Material = Enum.Material.Neon
+    drop.Color = Color3.fromRGB(177, 202, 255)
+    drop.Transparency = 0.28
+    drop.Size = Vector3.new(0.035, 2.8, 0.035)
+    drop.Parent = rainFolder
+    rainDrops[i] = drop
+end
+local function resetDrop(drop, center, initial)
+    local x = math.random(-38, 38)
+    local z = math.random(-38, 38)
+    local y = initial and math.random(-5, 42) or math.random(32, 58)
+    drop.Position = center + Vector3.new(x, y, z)
+end
+for _, drop in ipairs(rainDrops) do resetDrop(drop, Vector3.zero, true) end
+connect(RunService.RenderStepped, function(dt)
+    local raining = state.weather == "RAIN" or state.weather == "STORM"
+    rainFolder.Parent = workspace
+    local camera = workspace.CurrentCamera
+    if not camera then
+        for _, drop in ipairs(rainDrops) do drop.Transparency = 1 end
+        return
+    end
+    for _, drop in ipairs(rainDrops) do
+        drop.Transparency = raining and 0.28 or 1
+        if raining then
+            local p = drop.Position - Vector3.new(0, 95 * dt, 0)
+            drop.Position = p
+            if p.Y < camera.CFrame.Position.Y - 30 then resetDrop(drop, camera.CFrame.Position, false) end
+        end
+    end
+end)
+button(visuals, "☀  ORIGINAL WEATHER", function() setWeather("ORIGINAL") end)
+button(visuals, "🌅  GOLDEN SUNSET", function() setWeather("SUNSET") end)
+button(visuals, "🌄  SOFT SUNRISE", function() setWeather("SUNRISE") end)
+button(visuals, "🌙  BLUE NIGHT", function() setWeather("NIGHT") end)
+button(visuals, "🌧  RAIN MOOD", function() setWeather("RAIN") end)
+button(visuals, "⛈  DARK STORM", function() setWeather("STORM") end)
+button(visuals, "🌫  DENSE FOG", function() setWeather("FOG") end)
+button(visuals, "✨  DREAM / NEON", function() setWeather("DREAM") end)
+
+section(visuals, "LIGHTING EFFECTS")
+toggle(visuals, "FULLBRIGHT", false, function(on)
+    if on then
+        Lighting.Brightness = 3
+        Lighting.ExposureCompensation = 0.35
+        Lighting.Ambient = Color3.fromRGB(170, 150, 210)
+        Lighting.OutdoorAmbient = Color3.fromRGB(190, 175, 220)
+    else
+        Lighting.Brightness = state.originalLighting.Brightness
+        Lighting.ExposureCompensation = state.originalLighting.ExposureCompensation
+        Lighting.Ambient = state.originalLighting.Ambient
+        Lighting.OutdoorAmbient = state.originalLighting.OutdoorAmbient
+    end
+end)
+toggle(visuals, "GLOBAL SHADOWS", state.originalLighting.GlobalShadows, function(on)
+    Lighting.GlobalShadows = on
+end)
+local fovBox = input(visuals, "Camera FOV (40-120)", "70")
+button(visuals, "APPLY CAMERA FOV", function()
+    local v = tonumber(fovBox.Text)
+    if v and workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = math.clamp(v, 40, 120); notify("VISUALS", "FOV updated") else notify("VISUALS", "Enter a valid FOV") end
+end)
+button(visuals, "CINEMATIC BLUR ON", function() tween(blurFx, 0.4, {Size = 8}) end)
+button(visuals, "CINEMATIC BLUR OFF", function() tween(blurFx, 0.4, {Size = 0}) end)
+button(visuals, "RESET WEATHER & LIGHTING", function()
+    state.weather = "ORIGINAL"
+    tween(Lighting, 1.5, {
+        ClockTime = state.originalLighting.ClockTime,
+        Brightness = state.originalLighting.Brightness,
+        ExposureCompensation = state.originalLighting.ExposureCompensation,
+        Ambient = state.originalLighting.Ambient,
+        OutdoorAmbient = state.originalLighting.OutdoorAmbient,
+        FogColor = state.originalLighting.FogColor,
+        FogStart = state.originalLighting.FogStart,
+        FogEnd = state.originalLighting.FogEnd,
+    })
+    tween(atmosphere, 1.5, originalFx.atmosphere)
+    tween(colorFx, 1.5, originalFx.color)
+    tween(bloomFx, 1.5, originalFx.bloom)
+    tween(blurFx, 1.5, {Size = originalFx.blur})
+    notify("VISUALS", "Original lighting restored")
+end)
+
+-- Storm flashes: subtle local lighting flashes while STORM is selected.
+state.stormToken += 1
+local stormToken = state.stormToken
+task.spawn(function()
+    while gui.Parent do
+        if state.weather == "STORM" then
+            task.wait(math.random(5, 11))
+            if state.weather == "STORM" then
+                local oldBrightness = Lighting.Brightness
+                tween(Lighting, 0.08, {Brightness = math.max(oldBrightness, 3.2)})
+                task.wait(0.12)
+                tween(Lighting, 0.45, {Brightness = state.originalLighting.Brightness})
+            end
+        else
+            task.wait(1)
+        end
+    end
+end)
+
+-- PERFORMANCE
+section(performance, "PERFORMANCE TOOLS")
+toggle(performance, "LOW EFFECTS (LOCAL)", false, function(on)
+    state.lowEffects = on
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+            if obj:GetAttribute("NeonHubPreviousEnabled") == nil then
+                obj:SetAttribute("NeonHubPreviousEnabled", obj.Enabled)
+            end
+            obj.Enabled = on and false or obj:GetAttribute("NeonHubPreviousEnabled")
+        end
+    end
+    notify("PERFORMANCE", on and "Local effects reduced" or "Original effects restored")
+end)
+toggle(performance, "REDUCE GLOBAL SHADOWS", false, function(on)
+    Lighting.GlobalShadows = not on
+end)
+button(performance, "CLEAR TEST LAB OBJECTS", function()
+    for _, folder in ipairs(state.testFolders) do if folder and folder.Parent then folder:Destroy() end end
+    table.clear(state.testFolders)
+    notify("PERFORMANCE", "Test objects cleared")
+end)
+
+-- TEST LAB
+section(testLab, "LOCAL OBJECT LOAD TEST")
+label(testLab, "Creates anchored, non-colliding parts around your character. Test in a private Studio session.", UDim2.new(1, 0, 0, 40), UDim2.new(), 10, CONFIG.Muted)
+local function createTestParts(amount)
+    local r = root()
+    if not r then notify("TEST LAB", "Character not ready") return end
+    local folder = Instance.new("Folder")
+    folder.Name = "NeonHub_LocalLoadTest_" .. tostring(amount)
+    folder.Parent = workspace
+    table.insert(state.testFolders, folder)
+    local origin = r.Position + Vector3.new(0, 8, 0)
+    for i = 1, amount do
+        local part = Instance.new("Part")
+        part.Name = "NeonTestPart"
+        part.Size = Vector3.new(1, 1, 1)
+        part.Anchored = true
+        part.CanCollide = false
+        part.CastShadow = false
+        part.Material = Enum.Material.Neon
+        part.Color = CONFIG.Accent
+        local angle = i * 0.31
+        local radius = 8 + (i % 22)
+        part.Position = origin + Vector3.new(math.cos(angle) * radius, (i % 14) * 1.4, math.sin(angle) * radius)
+        part.Parent = folder
+        if i % 200 == 0 then task.wait() end
+    end
+    notify("TEST LAB", tostring(amount) .. " parts created")
+end
+button(testLab, "CREATE 100 OBJECTS", function() createTestParts(100) end)
+button(testLab, "CREATE 500 OBJECTS", function() createTestParts(500) end)
+button(testLab, "CREATE 1000 OBJECTS", function() createTestParts(1000) end)
+button(testLab, "CREATE 2000 OBJECTS", function() createTestParts(2000) end)
+button(testLab, "CLEAR ALL TEST OBJECTS", function()
+    for _, folder in ipairs(state.testFolders) do if folder and folder.Parent then folder:Destroy() end end
+    table.clear(state.testFolders)
+    notify("TEST LAB", "All test parts removed")
+end)
+
+-- SETTINGS / CLEANUP
+section(settings, "INTERFACE SETTINGS")
+button(settings, "HIDE MENU  [ DELETE ]", function() gui.Enabled = false end)
+button(settings, "RESET CHARACTER MOVEMENT", function()
+    local h = humanoid()
+    if h then h.WalkSpeed = 16; h.UseJumpPower = true; h.JumpPower = 50 end
+    stopFly(true)
+    flyToggle.Set(false, true)
+    notify("SETTINGS", "Character movement reset")
+end)
+button(settings, "RESTORE ORIGINAL VISUALS", function()
+    state.weather = "ORIGINAL"
+    Lighting.ClockTime = state.originalLighting.ClockTime
+    Lighting.Brightness = state.originalLighting.Brightness
+    Lighting.ExposureCompensation = state.originalLighting.ExposureCompensation
+    Lighting.GlobalShadows = state.originalLighting.GlobalShadows
+    Lighting.Ambient = state.originalLighting.Ambient
+    Lighting.OutdoorAmbient = state.originalLighting.OutdoorAmbient
+    Lighting.FogColor = state.originalLighting.FogColor
+    Lighting.FogStart = state.originalLighting.FogStart
+    Lighting.FogEnd = state.originalLighting.FogEnd
+    for k, v in pairs(originalFx.atmosphere) do atmosphere[k] = v end
+    for k, v in pairs(originalFx.color) do colorFx[k] = v end
+    for k, v in pairs(originalFx.bloom) do bloomFx[k] = v end
+    blurFx.Size = originalFx.blur
+    notify("SETTINGS", "Visuals restored")
+end)
+button(settings, "CLEANUP & CLOSE HUB", function()
+    stopFly(true)
+    for _, folder in ipairs(state.testFolders) do if folder and folder.Parent then folder:Destroy() end end
+    if rainFolder and rainFolder.Parent then rainFolder:Destroy() end
+    Lighting.ClockTime = state.originalLighting.ClockTime
+    Lighting.Brightness = state.originalLighting.Brightness
+    Lighting.ExposureCompensation = state.originalLighting.ExposureCompensation
+    Lighting.GlobalShadows = state.originalLighting.GlobalShadows
+    Lighting.Ambient = state.originalLighting.Ambient
+    Lighting.OutdoorAmbient = state.originalLighting.OutdoorAmbient
+    Lighting.FogColor = state.originalLighting.FogColor
+    Lighting.FogStart = state.originalLighting.FogStart
+    Lighting.FogEnd = state.originalLighting.FogEnd
+    for k, v in pairs(originalFx.atmosphere) do atmosphere[k] = v end
+    for k, v in pairs(originalFx.color) do colorFx[k] = v end
+    for k, v in pairs(originalFx.bloom) do bloomFx[k] = v end
+    blurFx.Size = originalFx.blur
+    if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = state.originalFOV end
+    for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+    gui:Destroy()
+end)
+
+--==============================================================
+-- KEY GATE (LOCAL DEMO ONLY)
+--==============================================================
+local keyFrame = Instance.new("Frame")
+keyFrame.Size = UDim2.new(0, 360, 0, 230)
+keyFrame.Position = UDim2.new(0.5, -180, 0.5, -115)
+keyFrame.BackgroundColor3 = CONFIG.Background
+keyFrame.BorderSizePixel = 0
+keyFrame.Parent = gui
+round(keyFrame, 14)
+outline(keyFrame, CONFIG.Accent, 1.5, 0.12)
+label(keyFrame, "NEON HUB", UDim2.new(1, -40, 0, 36), UDim2.new(0, 20, 0, 18), 22, CONFIG.AccentLight, true)
+label(keyFrame, "PREMIUM ACCESS  /  ENTER YOUR KEY", UDim2.new(1, -40, 0, 22), UDim2.new(0, 20, 0, 55), 9, CONFIG.Muted, true)
+local keyBox = input(keyFrame, "Access key", "")
+keyBox.Position = UDim2.new(0, 20, 0, 94)
+keyBox.Size = UDim2.new(1, -40, 0, 38)
+local keyStatus = label(keyFrame, "", UDim2.new(1, -40, 0, 20), UDim2.new(0, 20, 0, 137), 10, CONFIG.Red)
+button(keyFrame, "UNLOCK NEON HUB", function()
+    local validKey = keyBox.Text == CONFIG.Key
+    local validUser = CONFIG.AllowedUserId == 0 or CONFIG.AllowedUserId == player.UserId
+    local validExpiry = CONFIG.ExpiresAt == 0 or os.time() <= CONFIG.ExpiresAt
+    if validKey and validUser and validExpiry then
+        keyFrame.Visible = false
+        main.Visible = true
+        state.opened = true
+        showPage("HOME")
+        notify("NEON HUB", "Welcome, " .. player.DisplayName)
+    else
+        keyStatus.Text = "Key invalid, account not allowed or expired"
+        keyBox.Text = ""
+    end
+end).Position = UDim2.new(0, 20, 0, 169)
+
+--==============================================================
+-- LIVE MONITOR
+--==============================================================
+local frames = 0
+local last = os.clock()
+connect(RunService.RenderStepped, function()
+    frames += 1
+    local now = os.clock()
+    if now - last >= 1 then
+        local fps = frames
+        frames = 0
+        last = now
+        fpsLabel.Text = "FPS: " .. tostring(fps)
+        local ping = "--"
+        pcall(function()
+            ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) .. " ms"
+        end)
+        pingLabel.Text = "PING: " .. ping
+        local mem = "--"
+        pcall(function() mem = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) .. " MB" end)
+        memoryLabel.Text = "MEMORY: " .. mem
+        local elapsed = math.floor(now - startedAt)
+        sessionLabel.Text = string.format("SESSION: %02d:%02d", math.floor(elapsed / 60), elapsed % 60)
+    end
+end)
+
+-- Delete toggles the WHOLE ScreenGui, including key window and notifications.
+connect(UserInputService.InputBegan, function(inputObject, _processed)
+    if inputObject.KeyCode == CONFIG.ToggleKey then
+        gui.Enabled = not gui.Enabled
+    end
+end)
+
+connect(player.CharacterAdded, function()
+    if state.fly then
+        stopFly(true)
+        if flyToggle then flyToggle.Set(false, true) end
+    end
+end)
+
+showPage("HOME")
+notify("NEON HUB", "Ready. Demo key: " .. CONFIG.Key)
+print("NEON HUB v5.3 PREMIUM loaded")
