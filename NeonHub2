@@ -13,7 +13,7 @@
 -- CONFIG
 --==============================================================
 local CONFIG = {
-    Key = "NEON-2026",
+    Key = "TEST1",
     AllowedUserId = 0, -- 0 = any user; otherwise put your Roblox UserId here
     ExpiresAt = 0,      -- 0 = no expiry; otherwise Unix timestamp
     ToggleKey = Enum.KeyCode.Delete,
