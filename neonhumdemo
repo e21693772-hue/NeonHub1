@@ -1,0 +1,483 @@
+
+--========================================================
+-- NEON HUB v4.1 - AUTO PATCHED WORLD WEATHER
+-- Вставь целиком в Executor
+--========================================================
+
+local URL = "https://raw.githubusercontent.com/e21693772-hue/NeonHub1/refs/heads/main/NeonHub"
+
+local success, result = pcall(function()
+    return game:HttpGet(URL)
+end)
+
+if not success or type(result) ~= "string" or #result < 1000 then
+    warn("[NEON HUB] Не удалось загрузить исходный файл")
+    return
+end
+
+local source = result
+
+local function replaceSection(text, startMarker, endMarker, replacement)
+    local first = string.find(text, startMarker, 1, true)
+    if not first then
+        error("Не найден начальный маркер: " .. startMarker)
+    end
+
+    local last = string.find(text, endMarker, first + #startMarker, true)
+    if not last then
+        error("Не найден конечный маркер: " .. endMarker)
+    end
+
+    return string.sub(text, 1, first - 1)
+        .. replacement
+        .. string.sub(text, last)
+end
+
+--========================================================
+-- НОВАЯ ПОГОДА: ЭМИТТЕРЫ ПО ВСЕЙ ЗАГРУЖЕННОЙ КАРТЕ
+--========================================================
+
+local weatherCode = [==[
+--========================================================
+-- WEATHER SYSTEM v5.0 - WORLD WEATHER
+--========================================================
+
+local OriginalLighting = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogStart = Lighting.FogStart,
+    FogEnd = Lighting.FogEnd,
+    FogColor = Lighting.FogColor,
+    Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient
+}
+
+local WeatherGeneration = 0
+local WeatherEmitters = {}
+local MAX_WEATHER_EMITTERS = 64
+
+local WeatherFolder = Instance.new("Folder")
+WeatherFolder.Name = "NeonHub_LocalWeather"
+WeatherFolder.Parent = workspace
+
+local WeatherPresets = {
+    Sunny = {
+        Brightness = 3,
+        ClockTime = 14,
+        FogStart = 0,
+        FogEnd = 100000,
+        FogColor = Color3.fromRGB(200, 220, 255),
+        Ambient = Color3.fromRGB(140, 140, 160),
+        OutdoorAmbient = Color3.fromRGB(160, 160, 180)
+    },
+    Rain = {
+        Brightness = 1.5,
+        ClockTime = 17,
+        FogStart = 0,
+        FogEnd = 1200,
+        FogColor = Color3.fromRGB(90, 105, 130),
+        Ambient = Color3.fromRGB(75, 85, 110),
+        OutdoorAmbient = Color3.fromRGB(80, 90, 110)
+    },
+    Snow = {
+        Brightness = 2,
+        ClockTime = 13,
+        FogStart = 0,
+        FogEnd = 1500,
+        FogColor = Color3.fromRGB(190, 210, 240),
+        Ambient = Color3.fromRGB(170, 190, 220),
+        OutdoorAmbient = Color3.fromRGB(180, 195, 220)
+    },
+    Fog = {
+        Brightness = 1,
+        ClockTime = 12,
+        FogStart = 0,
+        FogEnd = 100,
+        FogColor = Color3.fromRGB(140, 145, 160),
+        Ambient = Color3.fromRGB(125, 130, 145),
+        OutdoorAmbient = Color3.fromRGB(125, 130, 145)
+    },
+    Storm = {
+        Brightness = 0.7,
+        ClockTime = 19,
+        FogStart = 0,
+        FogEnd = 700,
+        FogColor = Color3.fromRGB(55, 60, 85),
+        Ambient = Color3.fromRGB(55, 55, 85),
+        OutdoorAmbient = Color3.fromRGB(60, 60, 85)
+    },
+    Sunset = {
+        Brightness = 2,
+        ClockTime = 18,
+        FogStart = 0,
+        FogEnd = 3000,
+        FogColor = Color3.fromRGB(255, 150, 100),
+        Ambient = Color3.fromRGB(220, 120, 100),
+        OutdoorAmbient = Color3.fromRGB(200, 120, 100)
+    }
+}
+
+local function tweenWeather(properties)
+    TweenService:Create(
+        Lighting,
+        TweenInfo.new(1.5, Enum.EasingStyle.Sine),
+        properties
+    ):Play()
+end
+
+local function clearWeatherParticles()
+    table.clear(WeatherEmitters)
+    if WeatherFolder and WeatherFolder.Parent then
+        WeatherFolder:ClearAllChildren()
+    end
+end
+
+local function getWorldBounds()
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    local found = false
+
+    for _, object in ipairs(workspace:GetDescendants()) do
+        if object:IsA("BasePart")
+            and not object:IsDescendantOf(WeatherFolder) then
+
+            local belongsToPlayer = false
+
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player.Character
+                    and object:IsDescendantOf(player.Character) then
+                    belongsToPlayer = true
+                    break
+                end
+            end
+
+            if not belongsToPlayer then
+                local pos = object.Position
+                local half = object.Size * 0.5
+
+                minX = math.min(minX, pos.X - half.X)
+                minY = math.min(minY, pos.Y - half.Y)
+                minZ = math.min(minZ, pos.Z - half.Z)
+
+                maxX = math.max(maxX, pos.X + half.X)
+                maxY = math.max(maxY, pos.Y + half.Y)
+                maxZ = math.max(maxZ, pos.Z + half.Z)
+
+                found = true
+            end
+        end
+    end
+
+    if not found then
+        local character = Player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+
+        local center = root and root.Position or Vector3.zero
+
+        return center - Vector3.new(250, 0, 250),
+            center + Vector3.new(250, 50, 250)
+    end
+
+    return Vector3.new(minX, minY, minZ),
+        Vector3.new(maxX, maxY, maxZ)
+end
+
+local function createWorldEmitter(position, texture, rate, speed, size, lifetime, isSnow)
+    local part = Instance.new("Part")
+    part.Name = "WeatherPoint"
+    part.Size = Vector3.new(1, 1, 1)
+    part.Position = position
+    part.Anchored = true
+    part.Transparency = 1
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.Parent = WeatherFolder
+
+    local attachment = Instance.new("Attachment")
+    attachment.Parent = part
+
+    local emitter = Instance.new("ParticleEmitter")
+    emitter.Texture = texture
+    emitter.Rate = math.floor(rate * WeatherIntensity / 65)
+    emitter.Speed = NumberRange.new(speed * 0.8, speed * 1.2)
+    emitter.Lifetime = NumberRange.new(lifetime * 0.8, lifetime * 1.2)
+    emitter.Size = NumberSequence.new(size)
+    emitter.SpreadAngle = isSnow
+        and Vector2.new(35, 35)
+        or Vector2.new(8, 8)
+
+    emitter.EmissionDirection = Enum.NormalId.Bottom
+    emitter.Acceleration = isSnow
+        and Vector3.new(2, -1, 0)
+        or Vector3.new(0, -8, 0)
+
+    emitter.Parent = attachment
+
+    table.insert(WeatherEmitters, {
+        Object = emitter,
+        BaseRate = rate
+    })
+end
+
+local function createWorldWeather(name)
+    local minBounds, maxBounds = getWorldBounds()
+
+    local width = math.max(1, maxBounds.X - minBounds.X)
+    local depth = math.max(1, maxBounds.Z - minBounds.Z)
+    local height = maxBounds.Y + 35
+
+    local nx = math.clamp(
+        math.ceil(math.sqrt(MAX_WEATHER_EMITTERS * width / depth)),
+        1,
+        MAX_WEATHER_EMITTERS
+    )
+
+    local nz = math.clamp(
+        math.floor(MAX_WEATHER_EMITTERS / nx),
+        1,
+        MAX_WEATHER_EMITTERS
+    )
+
+    local texture
+    local totalRate
+    local speed
+    local size
+    local lifetime
+    local isSnow = false
+
+    if name == "Rain" then
+        texture = "rbxasset://textures/particles/rain_main.dds"
+        totalRate = 400
+        speed = 90
+        size = 0.4
+        lifetime = 2
+
+    elseif name == "Snow" then
+        texture = "rbxasset://textures/particles/sparkles_main.dds"
+        totalRate = 100
+        speed = 8
+        size = 0.35
+        lifetime = 5
+        isSnow = true
+
+    elseif name == "Storm" then
+        texture = "rbxasset://textures/particles/rain_main.dds"
+        totalRate = 600
+        speed = 110
+        size = 0.5
+        lifetime = 2
+    else
+        return
+    end
+
+    local count = 0
+    local cellX = width / nx
+    local cellZ = depth / nz
+    local perEmitterRate = totalRate / (nx * nz)
+
+    for x = 1, nx do
+        for z = 1, nz do
+            if count >= MAX_WEATHER_EMITTERS then
+                break
+            end
+
+            local px = minBounds.X + (x - 0.5) * cellX
+            local pz = minBounds.Z + (z - 0.5) * cellZ
+
+            createWorldEmitter(
+                Vector3.new(px, height, pz),
+                texture,
+                perEmitterRate,
+                speed,
+                size,
+                lifetime,
+                isSnow
+            )
+
+            count += 1
+        end
+    end
+end
+
+local function updateWeatherIntensity()
+    for _, data in ipairs(WeatherEmitters) do
+        if data.Object and data.Object.Parent then
+            data.Object.Rate = math.floor(
+                data.BaseRate * WeatherIntensity / 65
+            )
+        end
+    end
+end
+
+local function resetWeather()
+    WeatherGeneration += 1
+    clearWeatherParticles()
+
+    tweenWeather(OriginalLighting)
+
+    WeatherName = "Default"
+    WeatherStatusLabel.Text = "☀ DEFAULT"
+end
+
+local function setWeather(name)
+    local preset = WeatherPresets[name]
+    if not preset then return end
+
+    WeatherGeneration += 1
+    local generation = WeatherGeneration
+
+    WeatherName = name
+    clearWeatherParticles()
+
+    tweenWeather(preset)
+    WeatherStatusLabel.Text = "✦ " .. string.upper(name)
+
+    createWorldWeather(name)
+    updateWeatherIntensity()
+
+    if name == "Storm" then
+        task.spawn(function()
+            while WeatherName == "Storm"
+                and WeatherGeneration == generation do
+
+                task.wait(math.random(5, 10))
+
+                if WeatherGeneration ~= generation then
+                    break
+                end
+
+                Lighting.Brightness = 5
+                task.wait(0.1)
+
+                if WeatherGeneration ~= generation then
+                    break
+                end
+
+                Lighting.Brightness = preset.Brightness
+                task.wait(0.2)
+
+                if WeatherGeneration ~= generation then
+                    break
+                end
+
+                Lighting.Brightness = 4
+                task.wait(0.08)
+
+                if WeatherGeneration == generation then
+                    Lighting.Brightness = preset.Brightness
+                end
+            end
+        end)
+    end
+end
+
+]==]
+
+-- Заменяем старую систему погоды
+source = replaceSection(
+    source,
+    "--========================================================\n-- WEATHER SYSTEM",
+    "--========================================================\n-- WEATHER PAGE",
+    weatherCode .. "--========================================================\n-- WEATHER PAGE"
+)
+
+--========================================================
+-- ИСПРАВЛЯЕМ ПОЛЗУНОК ИНТЕНСИВНОСТИ
+--========================================================
+
+local sliderCode = [==[
+local function updateIntensityFromX(x)
+    local percent = math.clamp(
+        (x - Slider.AbsolutePosition.X) / Slider.AbsoluteSize.X,
+        0, 1
+    )
+
+    WeatherIntensity = math.floor(percent * 100)
+    SliderFill.Size = UDim2.new(percent, 0, 1, 0)
+    IntensityValue.Text = WeatherIntensity .. "%"
+
+    updateWeatherIntensity()
+end
+
+]==]
+
+source = replaceSection(
+    source,
+    "local function updateIntensityFromX(x)",
+    "SliderInput.InputBegan",
+    sliderCode .. "SliderInput.InputBegan"
+)
+
+--========================================================
+-- УДАЛЯЕМ ПЕРЕМЕЩЕНИЕ ПОГОДЫ ЗА КАМЕРОЙ
+--========================================================
+
+local cameraBlock = [==[
+    if WeatherPart and workspace.CurrentCamera then
+        WeatherPart.CFrame =
+            workspace.CurrentCamera.CFrame * CFrame.new(0, 16, 0)
+    end
+
+]==]
+
+if not string.find(source, cameraBlock, 1, true) then
+    error("Не найден старый блок перемещения погоды")
+end
+
+source = string.gsub(
+    source,
+    string.gsub(cameraBlock, "([%(%)%.%+%-%*%?%[%]%^%$%%])", "%%%1"),
+    "",
+    1
+)
+
+--========================================================
+-- ИСПРАВЛЯЕМ CLEANUP
+--========================================================
+
+local oldCleanup = [==[
+    if WeatherPart then
+        WeatherPart:Destroy()
+    end
+]==]
+
+local newCleanup = [==[
+    if WeatherFolder and WeatherFolder.Parent then
+        WeatherFolder:Destroy()
+    end
+]==]
+
+if not string.find(source, oldCleanup, 1, true) then
+    error("Не найден старый блок очистки")
+end
+
+source = string.gsub(
+    source,
+    string.gsub(oldCleanup, "([%(%)%.%+%-%*%?%[%]%^%$%%])", "%%%1"),
+    newCleanup,
+    1
+)
+
+--========================================================
+-- ЗАПУСК
+--========================================================
+
+local compiled, scriptFunction = pcall(function()
+    return loadstring(source)
+end)
+
+if not compiled or type(scriptFunction) ~= "function" then
+    warn("[NEON HUB] Ошибка компиляции:", scriptFunction)
+    return
+end
+
+local ran, err = pcall(scriptFunction)
+
+if not ran then
+    warn("[NEON HUB] Ошибка запуска:", err)
+    return
+end
+
+print("[NEON HUB] v4.1 loaded with world weather!")
+]== 
