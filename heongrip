@@ -1,0 +1,1844 @@
+
+--[[
+    NEON HUB v6.0 PREMIUM - ALL IN ONE
+    One LocalScript:
+    StarterPlayer > StarterPlayerScripts
+
+    KEY: TEST1
+    DELETE: Show / Hide hub
+    H: Toggle Auto Grip
+    G: Test Ragdoll (only when Auto Grip is OFF)
+
+    Includes:
+    HOME / MOVEMENT / ABILITIES / GRIP / CHAMS /
+    VISUALS / PERFORMANCE / TEST LAB / SETTINGS
+
+    Local demo key only. Grip and movement are local prototypes.
+    Server ownership and server-side validation may limit train physics.
+]]
+
+--==============================================================
+-- SERVICES / CONFIG / CLEANUP
+--==============================================================
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local CONFIG = {
+    Key = "TEST1",
+    AllowedUserId = 0,
+    ExpiresAt = 0,
+    ToggleKey = Enum.KeyCode.Delete,
+
+    Accent = Color3.fromRGB(159, 83, 255),
+    AccentLight = Color3.fromRGB(199, 153, 255),
+    Background = Color3.fromRGB(12, 10, 18),
+    Panel = Color3.fromRGB(22, 18, 32),
+    Panel2 = Color3.fromRGB(34, 27, 49),
+    Text = Color3.fromRGB(243, 238, 250),
+    Muted = Color3.fromRGB(157, 147, 174),
+    Green = Color3.fromRGB(105, 235, 165),
+    Red = Color3.fromRGB(255, 91, 112),
+}
+
+local oldGui = playerGui:FindFirstChild("NeonHub")
+if oldGui then oldGui:Destroy() end
+
+local oldGrip = Workspace:FindFirstChild("GRIP_LocalAttachments_" .. player.UserId)
+if oldGrip then oldGrip:Destroy() end
+
+local oldVisuals = Workspace:FindFirstChild("GRIP_Visuals_" .. player.UserId)
+if oldVisuals then oldVisuals:Destroy() end
+
+local connections = {}
+local function connect(signal, callback)
+    local c = signal:Connect(callback)
+    table.insert(connections, c)
+    return c
+end
+
+local state = {
+    fly = false,
+    lowEffects = false,
+    weather = "ORIGINAL",
+    testFolders = {},
+    originalFOV = Workspace.CurrentCamera and Workspace.CurrentCamera.FieldOfView or 70,
+    originalLighting = {
+        ClockTime = Lighting.ClockTime,
+        Brightness = Lighting.Brightness,
+        ExposureCompensation = Lighting.ExposureCompensation,
+        GlobalShadows = Lighting.GlobalShadows,
+        Ambient = Lighting.Ambient,
+        OutdoorAmbient = Lighting.OutdoorAmbient,
+        FogColor = Lighting.FogColor,
+        FogStart = Lighting.FogStart,
+        FogEnd = Lighting.FogEnd,
+    }
+}
+
+local character, humanoid, leftHand, rightHand
+
+local function setCharacter(char)
+    character = char
+    humanoid = char:WaitForChild("Humanoid")
+    leftHand = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+    rightHand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+end
+
+if player.Character then
+    setCharacter(player.Character)
+else
+    setCharacter(player.CharacterAdded:Wait())
+end
+
+local function getHumanoid()
+    local c = player.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot()
+    local c = player.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+--==============================================================
+-- GUI ROOT / HELPERS
+--==============================================================
+local gui = Instance.new("ScreenGui")
+gui.Name = "NeonHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 100
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local function round(obj, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 8)
+    c.Parent = obj
+    return c
+end
+
+local function outline(obj, color, thickness, transparency)
+    local s = Instance.new("UIStroke")
+    s.Color = color or CONFIG.Accent
+    s.Thickness = thickness or 1
+    s.Transparency = transparency or 0
+    s.Parent = obj
+    return s
+end
+
+local function label(parent, text, size, pos, textSize, color, bold)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Size = size
+    l.Position = pos
+    l.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+    l.Text = text
+    l.TextSize = textSize or 13
+    l.TextColor3 = color or CONFIG.Text
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Center
+    l.TextWrapped = true
+    l.Parent = parent
+    return l
+end
+
+local function button(parent, text, callback, height)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, height or 36)
+    b.BackgroundColor3 = CONFIG.Panel2
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Text = text
+    b.TextColor3 = CONFIG.Text
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamMedium
+    b.Parent = parent
+    round(b, 8)
+    outline(b, CONFIG.Accent, 1, 0.72)
+
+    b.MouseEnter:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.12), {
+            BackgroundColor3 = Color3.fromRGB(54, 39, 77)
+        }):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.12), {
+            BackgroundColor3 = CONFIG.Panel2
+        }):Play()
+    end)
+
+    if callback then b.Activated:Connect(callback) end
+    return b
+end
+
+local function section(parent, text)
+    return label(parent, text, UDim2.new(1, 0, 0, 24), UDim2.new(), 11, CONFIG.AccentLight, true)
+end
+
+local function input(parent, placeholder, initial)
+    local t = Instance.new("TextBox")
+    t.Size = UDim2.new(1, 0, 0, 36)
+    t.BackgroundColor3 = CONFIG.Panel2
+    t.BorderSizePixel = 0
+    t.Text = tostring(initial or "")
+    t.PlaceholderText = placeholder
+    t.PlaceholderColor3 = CONFIG.Muted
+    t.TextColor3 = CONFIG.Text
+    t.TextSize = 12
+    t.Font = Enum.Font.Gotham
+    t.ClearTextOnFocus = false
+    t.TextEditable = true
+    t.Parent = parent
+    round(t, 8)
+    outline(t, CONFIG.Accent, 1, 0.78)
+    return t
+end
+
+local function scroll(parent)
+    local sf = Instance.new("ScrollingFrame")
+    sf.Size = UDim2.new(1, -22, 1, -56)
+    sf.Position = UDim2.new(0, 11, 0, 46)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 3
+    sf.ScrollBarImageColor3 = CONFIG.Accent
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new()
+    sf.Parent = parent
+
+    local list = Instance.new("UIListLayout")
+    list.Padding = UDim.new(0, 8)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Parent = sf
+    return sf
+end
+
+local function toggle(parent, title, initial, callback)
+    local value = initial == true
+    local b
+    local function refresh()
+        b.Text = title .. "     " .. (value and "[ ON ]" or "[ OFF ]")
+        b.TextColor3 = value and CONFIG.AccentLight or CONFIG.Text
+    end
+    b = button(parent, "", function()
+        value = not value
+        refresh()
+        if callback then callback(value) end
+    end)
+    refresh()
+    return {
+        Set = function(v, silent)
+            value = v == true
+            refresh()
+            if callback and not silent then callback(value) end
+        end,
+        Get = function() return value end,
+        Button = b
+    }
+end
+
+local toastHolder = Instance.new("Frame")
+toastHolder.Size = UDim2.new(0, 270, 0, 180)
+toastHolder.Position = UDim2.new(1, -284, 0, 18)
+toastHolder.BackgroundTransparency = 1
+toastHolder.Parent = gui
+
+local toastList = Instance.new("UIListLayout")
+toastList.Padding = UDim.new(0, 7)
+toastList.HorizontalAlignment = Enum.HorizontalAlignment.Right
+toastList.Parent = toastHolder
+
+local function notify(title, message)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, 54)
+    f.BackgroundColor3 = CONFIG.Panel
+    f.BorderSizePixel = 0
+    f.Parent = toastHolder
+    round(f, 9)
+    outline(f, CONFIG.Accent, 1, 0.25)
+    label(f, title, UDim2.new(1, -18, 0, 21), UDim2.new(0, 10, 0, 4), 12, CONFIG.AccentLight, true)
+    label(f, message, UDim2.new(1, -18, 0, 21), UDim2.new(0, 10, 0, 27), 10, CONFIG.Text)
+    task.delay(3, function()
+        if f.Parent then f:Destroy() end
+    end)
+end
+
+--==============================================================
+-- MAIN WINDOW / DRAG / MINIMIZE
+--==============================================================
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(720, 480)
+main.Position = UDim2.new(0.5, -360, 0.5, -240)
+main.BackgroundColor3 = CONFIG.Background
+main.BorderSizePixel = 0
+main.Visible = false
+main.Parent = gui
+round(main, 14)
+outline(main, CONFIG.Accent, 1.4, 0.15)
+
+local sizeConstraint = Instance.new("UISizeConstraint")
+sizeConstraint.MinSize = Vector2.new(320, 260)
+sizeConstraint.MaxSize = Vector2.new(900, 650)
+sizeConstraint.Parent = main
+
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, 0, 0, 49)
+top.BackgroundColor3 = CONFIG.Panel
+top.BorderSizePixel = 0
+top.Parent = main
+round(top, 14)
+
+local topMask = Instance.new("Frame")
+topMask.Size = UDim2.new(1, 0, 0, 14)
+topMask.Position = UDim2.new(0, 0, 1, -14)
+topMask.BackgroundColor3 = CONFIG.Panel
+topMask.BorderSizePixel = 0
+topMask.Parent = top
+
+label(top, "NEON HUB", UDim2.new(0, 150, 1, 0), UDim2.new(0, 18, 0, 0), 17, CONFIG.AccentLight, true)
+label(top, "PREMIUM  /  SUPERHERO + GRIP DEVELOPMENT", UDim2.new(0, 370, 1, 0), UDim2.new(0, 145, 0, 0), 9, CONFIG.Muted)
+
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Size = UDim2.new(1, 0, 1, -49)
+content.Position = UDim2.new(0, 0, 0, 49)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+local minimized = false
+local minimizeButton
+minimizeButton = button(top, "—", function()
+    minimized = not minimized
+    content.Visible = not minimized
+    main.Size = minimized and UDim2.fromOffset(720, 49) or UDim2.fromOffset(720, 480)
+    minimizeButton.Text = minimized and "+" or "—"
+end, 29)
+minimizeButton.Size = UDim2.fromOffset(34, 29)
+minimizeButton.Position = UDim2.new(1, -78, 0, 10)
+
+local hideButton = button(top, "×", function()
+    gui.Enabled = false
+end, 29)
+hideButton.Size = UDim2.fromOffset(34, 29)
+hideButton.Position = UDim2.new(1, -39, 0, 10)
+hideButton.TextColor3 = CONFIG.Red
+
+-- Dedicated drag zone; buttons are not inside this zone.
+local dragZone = Instance.new("TextButton")
+dragZone.Name = "DragZone"
+dragZone.BackgroundTransparency = 1
+dragZone.Text = ""
+dragZone.AutoButtonColor = false
+dragZone.Size = UDim2.new(1, -125, 1, 0)
+dragZone.Position = UDim2.new(0, 0, 0, 0)
+dragZone.ZIndex = 5
+dragZone.Parent = top
+
+do
+    local dragging = false
+    local dragStart
+    local startPosition
+
+    dragZone.InputBegan:Connect(function(inputObject)
+        if inputObject.UserInputType == Enum.UserInputType.MouseButton1
+            or inputObject.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = inputObject.Position
+            startPosition = main.Position
+        end
+    end)
+
+    connect(UIS.InputChanged, function(inputObject)
+        if dragging and (
+            inputObject.UserInputType == Enum.UserInputType.MouseMovement
+            or inputObject.UserInputType == Enum.UserInputType.Touch
+        ) then
+            local delta = inputObject.Position - dragStart
+            main.Position = UDim2.new(
+                startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    connect(UIS.InputEnded, function(inputObject)
+        if inputObject.UserInputType == Enum.UserInputType.MouseButton1
+            or inputObject.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
+local sidebar = Instance.new("Frame")
+sidebar.Size = UDim2.new(0, 158, 1, 0)
+sidebar.BackgroundColor3 = CONFIG.Panel
+sidebar.BorderSizePixel = 0
+sidebar.Parent = content
+
+local sideList = Instance.new("UIListLayout")
+sideList.Padding = UDim.new(0, 7)
+sideList.SortOrder = Enum.SortOrder.LayoutOrder
+sideList.Parent = sidebar
+
+local sidePad = Instance.new("UIPadding")
+sidePad.PaddingTop = UDim.new(0, 13)
+sidePad.PaddingLeft = UDim.new(0, 10)
+sidePad.PaddingRight = UDim.new(0, 10)
+sidePad.Parent = sidebar
+
+local pageArea = Instance.new("Frame")
+pageArea.Size = UDim2.new(1, -168, 1, 0)
+pageArea.Position = UDim2.new(0, 168, 0, 0)
+pageArea.BackgroundTransparency = 1
+pageArea.Parent = content
+
+local pageTitle = label(pageArea, "HOME", UDim2.new(1, -20, 0, 29), UDim2.new(0, 10, 0, 8), 15, CONFIG.Text, true)
+
+local pageHolder = Instance.new("Frame")
+pageHolder.Size = UDim2.new(1, 0, 1, -42)
+pageHolder.Position = UDim2.new(0, 0, 0, 42)
+pageHolder.BackgroundTransparency = 1
+pageHolder.Parent = pageArea
+
+local pages = {}
+local function createPage(name)
+    local p = scroll(pageHolder)
+    p.Name = name .. "Page"
+    p.Visible = false
+    pages[name] = p
+    return p
+end
+
+local function showPage(name)
+    if not pages[name] then return end
+    pageTitle.Text = name
+    for pageName, page in pairs(pages) do
+        page.Visible = pageName == name
+    end
+end
+
+local tabOrder = 0
+local function addTab(name, icon)
+    tabOrder += 1
+    local b = button(sidebar, (icon or "") .. "  " .. name, function()
+        showPage(name)
+    end, 36)
+    b.LayoutOrder = tabOrder
+    return b
+end
+
+--==============================================================
+-- CREATE ALL PAGES
+--==============================================================
+local home = createPage("HOME")
+local movement = createPage("MOVEMENT")
+local abilities = createPage("ABILITIES")
+local gripPage = createPage("GRIP")
+local chamsPage = createPage("CHAMS")
+local visuals = createPage("VISUALS")
+local performance = createPage("PERFORMANCE")
+local testLab = createPage("TEST LAB")
+local settings = createPage("SETTINGS")
+
+addTab("HOME", "⌂")
+addTab("MOVEMENT", "➤")
+addTab("ABILITIES", "✦")
+addTab("GRIP", "✋")
+addTab("CHAMS", "◈")
+addTab("VISUALS", "☼")
+addTab("PERFORMANCE", "▤")
+addTab("TEST LAB", "⚙")
+addTab("SETTINGS", "☷")
+
+--==============================================================
+-- HOME
+--==============================================================
+section(home, "LIVE SYSTEM MONITOR")
+local fpsLabel = label(home, "FPS: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local pingLabel = label(home, "PING: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local memoryLabel = label(home, "MEMORY: --", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+local sessionLabel = label(home, "SESSION: 00:00", UDim2.new(1, 0, 0, 27), UDim2.new(), 13, CONFIG.Text)
+section(home, "WELCOME, HERO")
+label(home, "NeonHub combines superhero development tools, local train grip tests and custom chams.", UDim2.new(1, 0, 0, 45), UDim2.new(), 11, CONFIG.Muted)
+local startedAt = os.clock()
+
+--==============================================================
+-- MOVEMENT
+--==============================================================
+section(movement, "CHARACTER MOVEMENT")
+local speedBox = input(movement, "WalkSpeed (default 16)", "16")
+button(movement, "APPLY WALK SPEED", function()
+    local h, v = getHumanoid(), tonumber(speedBox.Text)
+    if h and v then
+        h.WalkSpeed = math.clamp(v, 0, 250)
+        notify("MOVEMENT", "WalkSpeed applied")
+    else
+        notify("ERROR", "Enter a valid number")
+    end
+end)
+
+local jumpBox = input(movement, "JumpPower (default 50)", "50")
+button(movement, "APPLY JUMP POWER", function()
+    local h, v = getHumanoid(), tonumber(jumpBox.Text)
+    if h and v then
+        h.UseJumpPower = true
+        h.JumpPower = math.clamp(v, 0, 300)
+        notify("MOVEMENT", "JumpPower applied")
+    else
+        notify("ERROR", "Enter a valid number")
+    end
+end)
+
+local dashBox = input(movement, "Dash strength", "85")
+button(movement, "DASH FORWARD", function()
+    local r, v = getRoot(), tonumber(dashBox.Text)
+    if not r or not v then
+        notify("DASH", "Character not ready")
+        return
+    end
+    local camera = Workspace.CurrentCamera
+    if camera then
+        r:ApplyImpulse(camera.CFrame.LookVector * math.clamp(v, 0, 250) * r.AssemblyMass)
+    end
+end)
+
+button(movement, "RESET MOVEMENT", function()
+    local h = getHumanoid()
+    if h then
+        h.WalkSpeed = 16
+        h.UseJumpPower = true
+        h.JumpPower = 50
+    end
+    notify("MOVEMENT", "Default movement restored")
+end)
+
+section(movement, "FLIGHT CONTROL")
+local flySpeedBox = input(movement, "Flight speed", "65")
+local flyAttachment, flyVelocity, flyConnection
+local flyToggle
+
+local function stopFly(silent)
+    state.fly = false
+    if flyConnection then flyConnection:Disconnect(); flyConnection = nil end
+    if flyVelocity then flyVelocity:Destroy(); flyVelocity = nil end
+    if flyAttachment then flyAttachment:Destroy(); flyAttachment = nil end
+    if not silent then notify("FLIGHT", "Flight disabled") end
+end
+
+local function startFly()
+    local r = getRoot()
+    if not r then
+        notify("FLIGHT", "Character not ready")
+        return false
+    end
+
+    stopFly(true)
+    state.fly = true
+
+    flyAttachment = Instance.new("Attachment")
+    flyAttachment.Name = "NeonHubFlightAttachment"
+    flyAttachment.Parent = r
+
+    flyVelocity = Instance.new("LinearVelocity")
+    flyVelocity.Name = "NeonHubFlightVelocity"
+    flyVelocity.Attachment0 = flyAttachment
+    flyVelocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    flyVelocity.MaxForce = 1000000
+    flyVelocity.VectorVelocity = Vector3.zero
+    flyVelocity.Parent = r
+
+    flyConnection = RunService.RenderStepped:Connect(function()
+        if not state.fly or not r.Parent then
+            stopFly(true)
+            if flyToggle then flyToggle.Set(false, true) end
+            return
+        end
+
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+
+        local dir = Vector3.zero
+        if UIS:IsKeyDown(Enum.KeyCode.W) then dir += camera.CFrame.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= camera.CFrame.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then dir += camera.CFrame.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= camera.CFrame.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+
+        local speed = math.clamp(tonumber(flySpeedBox.Text) or 65, 1, 250)
+        flyVelocity.VectorVelocity = dir.Magnitude > 0 and dir.Unit * speed or Vector3.zero
+    end)
+
+    notify("FLIGHT", "WASD + Space / Left Ctrl")
+    return true
+end
+
+flyToggle = toggle(movement, "FLY", false, function(on)
+    if on then
+        if not startFly() then flyToggle.Set(false, true) end
+    else
+        stopFly()
+    end
+end)
+
+--==============================================================
+-- ABILITIES
+--==============================================================
+section(abilities, "SUPERHERO ABILITY PRESETS")
+label(abilities, "Local character prototypes for testing your own game.", UDim2.new(1, 0, 0, 32), UDim2.new(), 10, CONFIG.Muted)
+
+button(abilities, "⚡ SUPER SPEED", function()
+    local h = getHumanoid()
+    if h then h.WalkSpeed = 80; notify("ABILITY", "Super Speed activated") end
+end)
+
+button(abilities, "⬆ SUPER JUMP", function()
+    local h = getHumanoid()
+    if h then
+        h.UseJumpPower = true
+        h.JumpPower = 150
+        notify("ABILITY", "Super Jump activated")
+    end
+end)
+
+button(abilities, "💨 QUICK DASH", function()
+    local r = getRoot()
+    if r and Workspace.CurrentCamera then
+        r:ApplyImpulse(Workspace.CurrentCamera.CFrame.LookVector * 120 * r.AssemblyMass)
+    end
+end)
+
+button(abilities, "🦸 HERO MODE RESET", function()
+    local h = getHumanoid()
+    if h then
+        h.WalkSpeed = 16
+        h.UseJumpPower = true
+        h.JumpPower = 50
+    end
+    stopFly(true)
+    flyToggle.Set(false, true)
+    notify("ABILITY", "Hero stats reset")
+end)
+
+--==============================================================
+-- GRIP STATE / OBJECT FOLDERS
+--==============================================================
+local autoGrip = false
+local ragdoll = false
+local active = {Left = false, Right = false}
+local gripObjects = {Left = nil, Right = nil}
+
+local gripFolder = Instance.new("Folder")
+gripFolder.Name = "GRIP_LocalAttachments_" .. player.UserId
+gripFolder.Parent = Workspace
+
+local visualsFolder = Instance.new("Folder")
+visualsFolder.Name = "GRIP_Visuals_" .. player.UserId
+visualsFolder.Parent = Workspace
+
+local function getHand(side)
+    if side == "Left" then return leftHand end
+    return rightHand
+end
+
+local function releaseGrip(side)
+    active[side] = false
+    local objects = gripObjects[side]
+    if objects then
+        for _, object in ipairs(objects) do
+            if object and object.Parent then object:Destroy() end
+        end
+    end
+    gripObjects[side] = nil
+end
+
+local function releaseAll()
+    releaseGrip("Left")
+    releaseGrip("Right")
+end
+
+local function findNearestSurface(hand)
+    if not hand or not hand.Parent then return nil end
+
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {
+        character,
+        gripFolder,
+        visualsFolder
+    }
+
+    local nearby = Workspace:GetPartBoundsInRadius(hand.Position, 8, params)
+    local bestPart, bestPoint
+    local bestDistance = math.huge
+
+    for _, part in ipairs(nearby) do
+        if part:IsA("BasePart") and part.CanQuery
+            and not (character and part:IsDescendantOf(character)) then
+            local ok, point = pcall(function()
+                return part:GetClosestPointOnSurface(hand.Position)
+            end)
+
+            if ok and point then
+                local distance = (point - hand.Position).Magnitude
+                if distance < bestDistance and distance <= 8 then
+                    bestDistance = distance
+                    bestPart = part
+                    bestPoint = point
+                end
+            end
+        end
+    end
+
+    return bestPart, bestPoint
+end
+
+local function attachHand(side, targetPart, worldPosition)
+    local hand = getHand(side)
+    if not hand or not hand.Parent then return false end
+    if not targetPart or not targetPart:IsA("BasePart") then return false end
+    if character and targetPart:IsDescendantOf(character) then return false end
+
+    releaseGrip(side)
+
+    local handAttachment = Instance.new("Attachment")
+    handAttachment.Name = "GRIP_HandAttachment"
+    handAttachment.Parent = hand
+
+    local targetAttachment = Instance.new("Attachment")
+    targetAttachment.Name = "GRIP_TargetAttachment"
+    targetAttachment.Position = targetPart.CFrame:PointToObjectSpace(worldPosition)
+    targetAttachment.Parent = targetPart
+
+    local alignPosition = Instance.new("AlignPosition")
+    alignPosition.Name = "GRIP_AlignPosition"
+    alignPosition.Attachment0 = handAttachment
+    alignPosition.Attachment1 = targetAttachment
+    alignPosition.Mode = Enum.PositionAlignmentMode.TwoAttachment
+    alignPosition.MaxForce = 60000
+    alignPosition.MaxVelocity = 90
+    alignPosition.Responsiveness = 45
+    alignPosition.RigidityEnabled = false
+    alignPosition.Parent = hand
+
+    local alignOrientation = Instance.new("AlignOrientation")
+    alignOrientation.Name = "GRIP_AlignOrientation"
+    alignOrientation.Attachment0 = handAttachment
+    alignOrientation.Attachment1 = targetAttachment
+    alignOrientation.MaxTorque = 60000
+    alignOrientation.MaxAngularVelocity = 90
+    alignOrientation.Responsiveness = 35
+    alignOrientation.RigidityEnabled = false
+    alignOrientation.Parent = hand
+
+    gripObjects[side] = {
+        handAttachment,
+        targetAttachment,
+        alignPosition,
+        alignOrientation
+    }
+    active[side] = true
+    return true
+end
+
+local function handleGripSide(side)
+    if not autoGrip or active[side] then return end
+    local part, point = findNearestSurface(getHand(side))
+    if part and point then attachHand(side, part, point) end
+end
+
+local function handleRagdoll()
+    ragdoll = not ragdoll
+    local h = getHumanoid()
+    if h then
+        h.PlatformStand = ragdoll
+        if ragdoll then
+            h:ChangeState(Enum.HumanoidStateType.Physics)
+        else
+            h:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+end
+
+local function setAutoGrip(enabled)
+    if autoGrip == enabled then return end
+    autoGrip = enabled
+
+    if autoGrip then
+        if not ragdoll then handleRagdoll() end
+        notify("GRIP", "Auto Grip enabled")
+    else
+        releaseAll()
+        if ragdoll then handleRagdoll() end
+        notify("GRIP", "Auto Grip disabled")
+    end
+end
+
+--==============================================================
+-- TRAIN DETECTION
+--==============================================================
+local trainNames = {
+    "2TE10V",
+    "ED4MK", "ED4MKB", "ED4MKC", "ED4MKD", "ED4MKE", "ED4MKF", "ED4MKG", "ED4MKH",
+    "EGE2TV", "EGE2Tv2", "EGE2TV3", "EGE2Tv4",
+    "EP2D", "EP2D2", "EP2D3", "EP2D4", "EP2D5", "EP2D6", "EP2D7", "EP2D8",
+    "ER9T", "ER9TB", "ER9TC", "ER9TD", "ER9TE", "ER9TF", "ER9TG", "ER9TH",
+    "Lastochka", "Lastochka2", "Lastochka3", "Lastochka4", "Lastochka5", "Lastochka6", "Lastochka7", "Lastochka8",
+    "Sapsan", "Sapsan2", "Sapsan3", "Sapsan4"
+}
+
+local function normalizeName(name)
+    return string.lower(name):gsub("[%s%p_]", "")
+end
+
+local trainNameLookup = {}
+for _, name in ipairs(trainNames) do
+    trainNameLookup[normalizeName(name)] = true
+end
+
+local function isTrainName(name)
+    return trainNameLookup[normalizeName(name)] == true
+end
+
+local trainSystem = Workspace:FindFirstChild("TrainSystem")
+local trainRoots = {}
+local pantographRoots = {}
+local attachedParts = {}
+local visualsDirty = true
+
+local function isValidRoot(obj)
+    return obj and obj.Parent and (
+        obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Folder")
+    )
+end
+
+local function findTrainFolder(obj)
+    if not trainSystem or not obj then return nil end
+    if obj ~= trainSystem and not obj:IsDescendantOf(trainSystem) then return nil end
+
+    local current = obj
+    while current and current ~= trainSystem do
+        if current:IsA("Folder") and isTrainName(current.Name) then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function findPantographRoot(obj)
+    local current = obj
+    while current and current ~= Workspace do
+        if (current:IsA("Model") or current:IsA("BasePart"))
+            and string.find(string.lower(current.Name), "pantograph", 1, true) then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function scanTrainSystem()
+    table.clear(trainRoots)
+    if not trainSystem or not trainSystem.Parent then
+        trainSystem = Workspace:FindFirstChild("TrainSystem")
+    end
+    if not trainSystem then
+        warn("[NEON HUB] Workspace.TrainSystem was not found.")
+        visualsDirty = true
+        return
+    end
+
+    for _, obj in ipairs(trainSystem:GetDescendants()) do
+        if obj:IsA("Folder") and isTrainName(obj.Name) then
+            trainRoots[obj] = true
+        end
+    end
+    visualsDirty = true
+end
+
+local function scanPantographs()
+    table.clear(pantographRoots)
+    if trainSystem and trainSystem.Parent then
+        for _, obj in ipairs(trainSystem:GetDescendants()) do
+            local root = findPantographRoot(obj)
+            if root then pantographRoots[root] = true end
+        end
+    end
+    visualsDirty = true
+end
+
+local trainAddedConnection
+local trainRemovingConnection
+
+local function startTracking()
+    if trainAddedConnection then trainAddedConnection:Disconnect() end
+    if trainRemovingConnection then trainRemovingConnection:Disconnect() end
+
+    scanTrainSystem()
+    scanPantographs()
+
+    if trainSystem then
+        trainAddedConnection = trainSystem.DescendantAdded:Connect(function(obj)
+            local train = findTrainFolder(obj)
+            if train then trainRoots[train] = true end
+            local pantograph = findPantographRoot(obj)
+            if pantograph then pantographRoots[pantograph] = true end
+            visualsDirty = true
+        end)
+
+        trainRemovingConnection = trainSystem.DescendantRemoving:Connect(function(obj)
+            trainRoots[obj] = nil
+            pantographRoots[obj] = nil
+            visualsDirty = true
+        end)
+    end
+end
+
+--==============================================================
+-- CHAMS PRESETS / SETTINGS
+--==============================================================
+local presetOrder = {"Neon", "Cyber", "Inferno", "Phantom", "Venom", "Blood", "Void", "Hologram"}
+
+local presets = {
+    Neon = {Fill=Color3.fromRGB(165,75,255), Outline=Color3.fromRGB(235,205,255), Glow=Color3.fromRGB(150,65,255)},
+    Cyber = {Fill=Color3.fromRGB(35,190,255), Outline=Color3.fromRGB(195,250,255), Glow=Color3.fromRGB(35,190,255)},
+    Inferno = {Fill=Color3.fromRGB(255,95,35), Outline=Color3.fromRGB(255,220,135), Glow=Color3.fromRGB(255,75,25)},
+    Phantom = {Fill=Color3.fromRGB(155,185,210), Outline=Color3.fromRGB(235,245,255), Glow=Color3.fromRGB(130,170,210)},
+    Venom = {Fill=Color3.fromRGB(100,255,65), Outline=Color3.fromRGB(220,255,180), Glow=Color3.fromRGB(80,255,40)},
+    Blood = {Fill=Color3.fromRGB(220,30,75), Outline=Color3.fromRGB(255,175,190), Glow=Color3.fromRGB(255,25,65)},
+    Void = {Fill=Color3.fromRGB(80,45,165), Outline=Color3.fromRGB(185,145,255), Glow=Color3.fromRGB(100,45,230)},
+    Hologram = {Fill=Color3.fromRGB(70,230,210), Outline=Color3.fromRGB(220,255,250), Glow=Color3.fromRGB(70,230,210)}
+}
+
+local function makeChamsConfig(preset)
+    return {
+        Enabled = true,
+        Preset = preset,
+        Fill = true,
+        Outline = true,
+        Glow = false,
+        Rainbow = false,
+        Pulse = false,
+        Hologram = false,
+        FillTransparency = 0.48,
+        OutlineTransparency = 0,
+        GlowIntensity = 1.5,
+        RainbowSpeed = 0.35,
+        PulseSpeed = 2
+    }
+end
+
+local chams = {
+    Train = makeChamsConfig("Neon"),
+    Pantograph = makeChamsConfig("Inferno"),
+    Attached = makeChamsConfig("Cyber")
+}
+chams.Train.Glow = true
+chams.Pantograph.Glow = true
+chams.Attached.Pulse = true
+
+local espSettings = {
+    Train = true,
+    Pantograph = true,
+    Attached = true
+}
+
+local selectedGroup = "Train"
+local visualRecords = {}
+
+local function getPresetColors(config, now)
+    local preset = presets[config.Preset] or presets.Neon
+    local fillColor, outlineColor, glowColor = preset.Fill, preset.Outline, preset.Glow
+
+    if config.Rainbow then
+        local hue = (now * config.RainbowSpeed) % 1
+        fillColor = Color3.fromHSV(hue, 0.88, 1)
+        outlineColor = Color3.fromHSV((hue + 0.12) % 1, 0.35, 1)
+        glowColor = Color3.fromHSV(hue, 1, 1)
+    end
+    return fillColor, outlineColor, glowColor
+end
+
+local function getHighlightTargets(folder)
+    local targets = {}
+    local function walk(container)
+        for _, child in ipairs(container:GetChildren()) do
+            if child:IsA("Model") or child:IsA("BasePart") then
+                table.insert(targets, child)
+            else
+                walk(child)
+            end
+        end
+    end
+    walk(folder)
+    return targets
+end
+
+local function collectAttachedParts()
+    table.clear(attachedParts)
+    for root in pairs(pantographRoots) do
+        if isValidRoot(root) then
+            local parts = {}
+            if root:IsA("BasePart") then table.insert(parts, root) end
+            for _, item in ipairs(root:GetDescendants()) do
+                if item:IsA("BasePart") then table.insert(parts, item) end
+            end
+
+            for _, part in ipairs(parts) do
+                local connected = {}
+                pcall(function() connected = part:GetConnectedParts(true) end)
+                for _, other in ipairs(connected) do
+                    if other:IsA("BasePart")
+                        and not other:IsDescendantOf(root)
+                        and not (character and other:IsDescendantOf(character)) then
+                        attachedParts[other] = true
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function clearVisuals()
+    table.clear(visualRecords)
+    for _, obj in ipairs(visualsFolder:GetChildren()) do
+        obj:Destroy()
+    end
+end
+
+local function getLightPart(root)
+    if root:IsA("BasePart") then return root end
+    if root:IsA("Model") then
+        return root.PrimaryPart or root:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+
+local function addChams(root, groupName)
+    local config = chams[groupName]
+    if not config.Enabled or not isValidRoot(root) then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "NeonHub_" .. groupName .. "_Chams"
+    highlight.Adornee = root
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = visualsFolder
+
+    local light
+    if config.Glow then
+        local part = getLightPart(root)
+        if part then
+            light = Instance.new("PointLight")
+            light.Name = "NeonHub_" .. groupName .. "_Glow"
+            light.Range = 12 + config.GlowIntensity * 5
+            light.Shadows = false
+            light.Parent = part
+        end
+    end
+
+    table.insert(visualRecords, {
+        Root = root,
+        Highlight = highlight,
+        Light = light,
+        Config = config
+    })
+end
+
+local function updateVisuals()
+    clearVisuals()
+    local count = 0
+
+    if espSettings.Train then
+        for folder in pairs(trainRoots) do
+            if isValidRoot(folder) and folder:IsA("Folder") then
+                for _, target in ipairs(getHighlightTargets(folder)) do
+                    if count >= 160 then break end
+                    addChams(target, "Train")
+                    count += 1
+                end
+            end
+            if count >= 160 then break end
+        end
+    end
+
+    if espSettings.Pantograph or espSettings.Attached then
+        collectAttachedParts()
+    end
+
+    if espSettings.Pantograph then
+        for root in pairs(pantographRoots) do
+            addChams(root, "Pantograph")
+        end
+    end
+
+    if espSettings.Attached then
+        for part in pairs(attachedParts) do
+            if part and part.Parent then addChams(part, "Attached") end
+        end
+    end
+
+    visualsDirty = false
+end
+
+local function updateAnimatedVisuals()
+    local now = os.clock()
+
+    for i = #visualRecords, 1, -1 do
+        local record = visualRecords[i]
+        local root = record.Root
+        local highlight = record.Highlight
+        local light = record.Light
+        local config = record.Config
+
+        if not root or not root.Parent or not highlight or not highlight.Parent then
+            table.remove(visualRecords, i)
+            continue
+        end
+
+        local fillColor, outlineColor, glowColor = getPresetColors(config, now)
+        local fillTransparency = config.Fill and config.FillTransparency or 1
+        local outlineTransparency = config.Outline and config.OutlineTransparency or 1
+        local pulse = 0
+
+        if config.Pulse then
+            pulse = (math.sin(now * config.PulseSpeed) + 1) * 0.5
+            fillTransparency = math.clamp(fillTransparency + pulse * 0.18, 0, 1)
+        end
+
+        if config.Hologram then
+            local flicker = (math.sin(now * 17) + 1) * 0.5
+            fillTransparency = math.clamp(fillTransparency + flicker * 0.22, 0, 1)
+        end
+
+        highlight.FillColor = fillColor
+        highlight.OutlineColor = outlineColor
+        highlight.FillTransparency = fillTransparency
+        highlight.OutlineTransparency = outlineTransparency
+
+        if light and light.Parent then
+            light.Color = glowColor
+            local multiplier = config.Pulse and (0.65 + pulse * 0.7) or 1
+            light.Brightness = config.GlowIntensity * multiplier
+        end
+    end
+end
+
+--==============================================================
+-- GRIP PAGE UI
+--==============================================================
+section(gripPage, "AUTO GRIP")
+local autoButton = button(gripPage, "AUTO GRIP: OFF  [H]", function()
+    setAutoGrip(not autoGrip)
+end)
+
+local ragdollStatus = label(gripPage, "RAGDOLL: OFF", UDim2.new(1, 0, 0, 28), UDim2.new(), 12, CONFIG.Text)
+label(gripPage, "Auto Grip attempts to hold nearby surfaces with both hands.", UDim2.new(1, 0, 0, 38), UDim2.new(), 10, CONFIG.Muted)
+label(gripPage, "H toggles grip. G toggles local test ragdoll only when Grip is OFF.", UDim2.new(1, 0, 0, 38), UDim2.new(), 10, CONFIG.Muted)
+button(gripPage, "RELEASE BOTH HANDS", releaseAll)
+
+section(gripPage, "TRAIN DETECTION")
+local trainCountLabel = label(gripPage, "TRAINS FOUND: 0", UDim2.new(1, 0, 0, 28), UDim2.new(), 12, CONFIG.Text)
+toggle(gripPage, "TRAIN ESP", true, function(v)
+    espSettings.Train = v
+    visualsDirty = true
+end)
+toggle(gripPage, "PANTOGRAPH ESP", true, function(v)
+    espSettings.Pantograph = v
+    visualsDirty = true
+end)
+toggle(gripPage, "ATTACHED OBJECT CHAMS", true, function(v)
+    espSettings.Attached = v
+    visualsDirty = true
+end)
+button(gripPage, "REFRESH TRAIN CACHE", function()
+    startTracking()
+    updateVisuals()
+    notify("GRIP", "Train cache refreshed")
+end)
+button(gripPage, "RAGDOLL TEST  [G]", function()
+    if not autoGrip then handleRagdoll() end
+end)
+
+--==============================================================
+-- CHAMS PAGE UI
+--==============================================================
+section(chamsPage, "CUSTOM CHAMS  //  VISUAL STUDIO")
+local selectedGroupLabel = label(chamsPage, "EDITING: TRAIN", UDim2.new(1, 0, 0, 26), UDim2.new(), 12, CONFIG.Text)
+local presetLabel = label(chamsPage, "PRESET: NEON", UDim2.new(1, 0, 0, 26), UDim2.new(), 12, CONFIG.Text)
+
+local function refreshChamsLabels()
+    selectedGroupLabel.Text = "EDITING: " .. string.upper(selectedGroup)
+    presetLabel.Text = "PRESET: " .. string.upper(chams[selectedGroup].Preset)
+end
+
+button(chamsPage, "CHANGE TARGET: TRAIN / PANTOGRAPH / ATTACHED", function()
+    if selectedGroup == "Train" then
+        selectedGroup = "Pantograph"
+    elseif selectedGroup == "Pantograph" then
+        selectedGroup = "Attached"
+    else
+        selectedGroup = "Train"
+    end
+    refreshChamsLabels()
+end)
+
+local function currentConfig()
+    return chams[selectedGroup]
+end
+
+toggle(chamsPage, "SELECTED CHAMS ENABLED", true, function(v)
+    currentConfig().Enabled = v
+    visualsDirty = true
+end)
+
+button(chamsPage, "NEXT PRESET  [8 STYLES]", function()
+    local config = currentConfig()
+    local index = table.find(presetOrder, config.Preset) or 1
+    config.Preset = presetOrder[index % #presetOrder + 1]
+    refreshChamsLabels()
+    visualsDirty = true
+end)
+
+button(chamsPage, "PREVIOUS PRESET", function()
+    local config = currentConfig()
+    local index = table.find(presetOrder, config.Preset) or 1
+    config.Preset = presetOrder[(index - 2) % #presetOrder + 1]
+    refreshChamsLabels()
+    visualsDirty = true
+end)
+
+section(chamsPage, "VISUAL LAYERS")
+toggle(chamsPage, "FILL CHAMS", true, function(v)
+    currentConfig().Fill = v
+    visualsDirty = true
+end)
+toggle(chamsPage, "OUTLINE", true, function(v)
+    currentConfig().Outline = v
+    visualsDirty = true
+end)
+toggle(chamsPage, "GLOW LIGHT", false, function(v)
+    currentConfig().Glow = v
+    visualsDirty = true
+end)
+toggle(chamsPage, "RAINBOW MODE", false, function(v)
+    currentConfig().Rainbow = v
+    visualsDirty = true
+end)
+toggle(chamsPage, "PULSE ANIMATION", false, function(v)
+    currentConfig().Pulse = v
+    visualsDirty = true
+end)
+toggle(chamsPage, "HOLOGRAM FLICKER", false, function(v)
+    currentConfig().Hologram = v
+    visualsDirty = true
+end)
+
+local function valueButton(title, getter, setter, step, minValue, maxValue, formatter)
+    local b
+    local function refresh()
+        b.Text = title .. ": " .. formatter(getter()) .. "   [+ / right-click -]"
+    end
+    b = button(chamsPage, "", function()
+        local value = getter() + step
+        if value > maxValue then value = minValue end
+        setter(value)
+        refresh()
+    end)
+    b.MouseButton2Click:Connect(function()
+        local value = getter() - step
+        if value < minValue then value = maxValue end
+        setter(value)
+        refresh()
+    end)
+    refresh()
+    return b
+end
+
+section(chamsPage, "FILL / OUTLINE / GLOW SETTINGS")
+valueButton("FILL TRANSPARENCY",
+    function() return currentConfig().FillTransparency end,
+    function(v) currentConfig().FillTransparency = v end,
+    0.05, 0, 1,
+    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end
+)
+valueButton("OUTLINE TRANSPARENCY",
+    function() return currentConfig().OutlineTransparency end,
+    function(v) currentConfig().OutlineTransparency = v end,
+    0.05, 0, 1,
+    function(v) return tostring(math.floor(v * 100 + 0.5)) .. "%" end
+)
+valueButton("GLOW INTENSITY",
+    function() return currentConfig().GlowIntensity end,
+    function(v) currentConfig().GlowIntensity = v end,
+    0.25, 0.25, 5,
+    function(v) return string.format("%.2f", v) end
+)
+valueButton("RAINBOW SPEED",
+    function() return currentConfig().RainbowSpeed end,
+    function(v) currentConfig().RainbowSpeed = v end,
+    0.05, 0.05, 2,
+    function(v) return string.format("%.2f", v) end
+)
+valueButton("PULSE SPEED",
+    function() return currentConfig().PulseSpeed end,
+    function(v) currentConfig().PulseSpeed = v end,
+    0.5, 0.5, 10,
+    function(v) return string.format("%.1f", v) end
+)
+
+button(chamsPage, "ENABLE ALL VISUAL LAYERS", function()
+    local c = currentConfig()
+    c.Fill, c.Outline, c.Glow = true, true, true
+    c.Rainbow, c.Pulse, c.Hologram = true, true, true
+    visualsDirty = true
+end)
+
+button(chamsPage, "RESET SELECTED CHAMS", function()
+    local defaults = {Train="Neon", Pantograph="Inferno", Attached="Cyber"}
+    chams[selectedGroup] = makeChamsConfig(defaults[selectedGroup])
+    refreshChamsLabels()
+    visualsDirty = true
+end)
+
+button(chamsPage, "RESET ALL CHAMS", function()
+    chams.Train = makeChamsConfig("Neon")
+    chams.Pantograph = makeChamsConfig("Inferno")
+    chams.Attached = makeChamsConfig("Cyber")
+    refreshChamsLabels()
+    visualsDirty = true
+end)
+
+label(chamsPage, "Right-click a value to decrease it. Roblox Highlight has no true wireframe or outline thickness API.", UDim2.new(1, 0, 0, 40), UDim2.new(), 10, CONFIG.Muted)
+
+--==============================================================
+-- VISUALS / WEATHER PRESETS
+--==============================================================
+section(visuals, "WORLD TIME & ATMOSPHERE")
+
+local function getOrCreateEffect(className, name)
+    local effect = Lighting:FindFirstChild(name)
+    if not effect or not effect:IsA(className) then
+        if effect then effect:Destroy() end
+        effect = Instance.new(className)
+        effect.Name = name
+        effect.Parent = Lighting
+    end
+    return effect
+end
+
+local atmosphere = getOrCreateEffect("Atmosphere", "NeonHub_Atmosphere")
+local colorFx = getOrCreateEffect("ColorCorrectionEffect", "NeonHub_Color")
+local bloomFx = getOrCreateEffect("BloomEffect", "NeonHub_Bloom")
+local blurFx = getOrCreateEffect("BlurEffect", "NeonHub_Blur")
+blurFx.Size = 0
+
+local originalFx = {
+    atmosphere = {
+        Density=atmosphere.Density, Offset=atmosphere.Offset,
+        Haze=atmosphere.Haze, Glare=atmosphere.Glare,
+        Color=atmosphere.Color, Decay=atmosphere.Decay
+    },
+    color = {
+        Brightness=colorFx.Brightness, Contrast=colorFx.Contrast,
+        Saturation=colorFx.Saturation, TintColor=colorFx.TintColor
+    },
+    bloom = {
+        Intensity=bloomFx.Intensity, Size=bloomFx.Size,
+        Threshold=bloomFx.Threshold
+    },
+    blur = 0
+}
+
+local presetsWeather = {
+    ORIGINAL = {time=state.originalLighting.ClockTime, density=originalFx.atmosphere.Density, haze=originalFx.atmosphere.Haze, bright=originalFx.color.Brightness, contrast=originalFx.color.Contrast, sat=originalFx.color.Saturation, tint=originalFx.color.TintColor, bloom=originalFx.bloom.Intensity},
+    SUNSET = {time=18.4,density=0.28,haze=2,bright=0.04,contrast=0.14,sat=0.22,tint=Color3.fromRGB(255,164,119),bloom=0.55},
+    SUNRISE = {time=6.1,density=0.24,haze=1,bright=0.06,contrast=0.08,sat=0.16,tint=Color3.fromRGB(255,207,166),bloom=0.4},
+    NIGHT = {time=0.2,density=0.42,haze=1.5,bright=-0.08,contrast=0.16,sat=-0.12,tint=Color3.fromRGB(137,151,255),bloom=0.18},
+    RAIN = {time=15.3,density=0.58,haze=2.5,bright=-0.08,contrast=0.12,sat=-0.3,tint=Color3.fromRGB(166,190,224),bloom=0.12},
+    STORM = {time=19.2,density=0.68,haze=3.5,bright=-0.16,contrast=0.2,sat=-0.38,tint=Color3.fromRGB(139,145,192),bloom=0.15},
+    FOG = {time=12,density=0.88,haze=5,bright=0,contrast=-0.12,sat=-0.25,tint=Color3.fromRGB(196,199,211),bloom=0.2},
+    DREAM = {time=21,density=0.32,haze=1,bright=0.1,contrast=0.12,sat=0.35,tint=Color3.fromRGB(206,151,255),bloom=0.8}
+}
+
+local function tween(obj, duration, props)
+    TweenService:Create(obj, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), props):Play()
+end
+
+local function setWeather(name)
+    local p = presetsWeather[name]
+    if not p then return end
+    state.weather = name
+    tween(Lighting, 2, {ClockTime=p.time})
+    tween(atmosphere, 2, {Density=p.density, Haze=p.haze})
+    tween(colorFx, 2, {Brightness=p.bright, Contrast=p.contrast, Saturation=p.sat, TintColor=p.tint})
+    tween(bloomFx, 2, {Intensity=p.bloom})
+    notify("WEATHER", name .. " preset enabled")
+end
+
+button(visuals, "☀ ORIGINAL WEATHER", function() setWeather("ORIGINAL") end)
+button(visuals, "🌅 GOLDEN SUNSET", function() setWeather("SUNSET") end)
+button(visuals, "🌄 SOFT SUNRISE", function() setWeather("SUNRISE") end)
+button(visuals, "🌙 BLUE NIGHT", function() setWeather("NIGHT") end)
+button(visuals, "🌧 RAIN MOOD", function() setWeather("RAIN") end)
+button(visuals, "⛈ DARK STORM", function() setWeather("STORM") end)
+button(visuals, "🌫 DENSE FOG", function() setWeather("FOG") end)
+button(visuals, "✨ DREAM / NEON", function() setWeather("DREAM") end)
+
+section(visuals, "LIGHTING EFFECTS")
+toggle(visuals, "FULLBRIGHT", false, function(on)
+    if on then
+        Lighting.Brightness = 3
+        Lighting.ExposureCompensation = 0.35
+        Lighting.Ambient = Color3.fromRGB(170, 150, 210)
+        Lighting.OutdoorAmbient = Color3.fromRGB(190, 175, 220)
+    else
+        Lighting.Brightness = state.originalLighting.Brightness
+        Lighting.ExposureCompensation = state.originalLighting.ExposureCompensation
+        Lighting.Ambient = state.originalLighting.Ambient
+        Lighting.OutdoorAmbient = state.originalLighting.OutdoorAmbient
+    end
+end)
+
+toggle(visuals, "GLOBAL SHADOWS", state.originalLighting.GlobalShadows, function(on)
+    Lighting.GlobalShadows = on
+end)
+
+local fovBox = input(visuals, "Camera FOV (40-120)", "70")
+button(visuals, "APPLY CAMERA FOV", function()
+    local v = tonumber(fovBox.Text)
+    if v and Workspace.CurrentCamera then
+        Workspace.CurrentCamera.FieldOfView = math.clamp(v, 40, 120)
+        notify("VISUALS", "FOV updated")
+    else
+        notify("VISUALS", "Enter a valid FOV")
+    end
+end)
+
+button(visuals, "CINEMATIC BLUR ON", function()
+    tween(blurFx, 0.4, {Size=8})
+end)
+button(visuals, "CINEMATIC BLUR OFF", function()
+    tween(blurFx, 0.4, {Size=0})
+end)
+
+local function restoreVisuals()
+    state.weather = "ORIGINAL"
+    for k, v in pairs(state.originalLighting) do
+        Lighting[k] = v
+    end
+    for k, v in pairs(originalFx.atmosphere) do atmosphere[k] = v end
+    for k, v in pairs(originalFx.color) do colorFx[k] = v end
+    for k, v in pairs(originalFx.bloom) do bloomFx[k] = v end
+    blurFx.Size = originalFx.blur
+end
+
+button(visuals, "RESET WEATHER & LIGHTING", function()
+    restoreVisuals()
+    notify("VISUALS", "Original lighting restored")
+end)
+
+-- Local rain visuals
+local rainFolder = Instance.new("Folder")
+rainFolder.Name = "NeonHub_LocalRain"
+rainFolder.Parent = Workspace
+
+local rainDrops = {}
+for i = 1, 55 do
+    local drop = Instance.new("Part")
+    drop.Name = "NeonRainDrop"
+    drop.Anchored = true
+    drop.CanCollide = false
+    drop.CanTouch = false
+    drop.CanQuery = false
+    drop.CastShadow = false
+    drop.Material = Enum.Material.Neon
+    drop.Color = Color3.fromRGB(177, 202, 255)
+    drop.Transparency = 1
+    drop.Size = Vector3.new(0.035, 2.8, 0.035)
+    drop.Parent = rainFolder
+    rainDrops[i] = drop
+end
+
+local function resetDrop(drop, center, initial)
+    local x = math.random(-38, 38)
+    local z = math.random(-38, 38)
+    local y = initial and math.random(-5, 42) or math.random(32, 58)
+    drop.Position = center + Vector3.new(x, y, z)
+end
+
+for _, drop in ipairs(rainDrops) do resetDrop(drop, Vector3.zero, true) end
+
+connect(RunService.RenderStepped, function(dt)
+    local raining = state.weather == "RAIN" or state.weather == "STORM"
+    local camera = Workspace.CurrentCamera
+    if not camera then
+        for _, drop in ipairs(rainDrops) do drop.Transparency = 1 end
+        return
+    end
+
+    for _, drop in ipairs(rainDrops) do
+        drop.Transparency = raining and 0.28 or 1
+        if raining then
+            local p = drop.Position - Vector3.new(0, 95 * dt, 0)
+            drop.Position = p
+            if p.Y < camera.CFrame.Position.Y - 30 then
+                resetDrop(drop, camera.CFrame.Position, false)
+            end
+        end
+    end
+end)
+
+--==============================================================
+-- PERFORMANCE
+--==============================================================
+section(performance, "PERFORMANCE TOOLS")
+
+toggle(performance, "LOW EFFECTS (LOCAL)", false, function(on)
+    state.lowEffects = on
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+            if obj:GetAttribute("NeonHubPreviousEnabled") == nil then
+                obj:SetAttribute("NeonHubPreviousEnabled", obj.Enabled)
+            end
+            obj.Enabled = on and false or obj:GetAttribute("NeonHubPreviousEnabled")
+        end
+    end
+    notify("PERFORMANCE", on and "Local effects reduced" or "Original effects restored")
+end)
+
+toggle(performance, "REDUCE GLOBAL SHADOWS", false, function(on)
+    Lighting.GlobalShadows = not on
+end)
+
+button(performance, "CLEAR TEST LAB OBJECTS", function()
+    for _, folder in ipairs(state.testFolders) do
+        if folder and folder.Parent then folder:Destroy() end
+    end
+    table.clear(state.testFolders)
+    notify("PERFORMANCE", "Test objects cleared")
+end)
+
+--==============================================================
+-- TEST LAB
+--==============================================================
+section(testLab, "LOCAL OBJECT LOAD TEST")
+label(testLab, "Creates anchored, non-colliding parts around your character. Use a private Studio test session.", UDim2.new(1, 0, 0, 40), UDim2.new(), 10, CONFIG.Muted)
+
+local function createTestParts(amount)
+    local r = getRoot()
+    if not r then
+        notify("TEST LAB", "Character not ready")
+        return
+    end
+
+    local folder = Instance.new("Folder")
+    folder.Name = "NeonHub_LocalLoadTest_" .. tostring(amount)
+    folder.Parent = Workspace
+    table.insert(state.testFolders, folder)
+
+    local origin = r.Position + Vector3.new(0, 8, 0)
+    for i = 1, amount do
+        local part = Instance.new("Part")
+        part.Name = "NeonTestPart"
+        part.Size = Vector3.new(1, 1, 1)
+        part.Anchored = true
+        part.CanCollide = false
+        part.CastShadow = false
+        part.Material = Enum.Material.Neon
+        part.Color = CONFIG.Accent
+
+        local angle = i * 0.31
+        local radius = 8 + (i % 22)
+        part.Position = origin + Vector3.new(
+            math.cos(angle) * radius,
+            (i % 14) * 1.4,
+            math.sin(angle) * radius
+        )
+        part.Parent = folder
+
+        if i % 200 == 0 then task.wait() end
+    end
+
+    notify("TEST LAB", tostring(amount) .. " parts created")
+end
+
+button(testLab, "CREATE 100 OBJECTS", function() createTestParts(100) end)
+button(testLab, "CREATE 500 OBJECTS", function() createTestParts(500) end)
+button(testLab, "CREATE 1000 OBJECTS", function() createTestParts(1000) end)
+button(testLab, "CREATE 2000 OBJECTS", function() createTestParts(2000) end)
+button(testLab, "CLEAR ALL TEST OBJECTS", function()
+    for _, folder in ipairs(state.testFolders) do
+        if folder and folder.Parent then folder:Destroy() end
+    end
+    table.clear(state.testFolders)
+    notify("TEST LAB", "All test parts removed")
+end)
+
+--==============================================================
+-- SETTINGS / CLEANUP
+--==============================================================
+section(settings, "INTERFACE SETTINGS")
+button(settings, "HIDE MENU  [ DELETE ]", function()
+    gui.Enabled = false
+end)
+
+button(settings, "RESET CHARACTER MOVEMENT", function()
+    local h = getHumanoid()
+    if h then
+        h.WalkSpeed = 16
+        h.UseJumpPower = true
+        h.JumpPower = 50
+    end
+    stopFly(true)
+    flyToggle.Set(false, true)
+    notify("SETTINGS", "Character movement reset")
+end)
+
+button(settings, "RELEASE GRIP + RESET RAGDOLL", function()
+    setAutoGrip(false)
+    releaseAll()
+    if ragdoll then handleRagdoll() end
+    notify("SETTINGS", "Grip and ragdoll reset")
+end)
+
+button(settings, "RESTORE ORIGINAL VISUALS", function()
+    restoreVisuals()
+    notify("SETTINGS", "Visuals restored")
+end)
+
+local cleaned = false
+local function cleanup()
+    if cleaned then return end
+    cleaned = true
+
+    stopFly(true)
+    setAutoGrip(false)
+    releaseAll()
+
+    if ragdoll then
+        local h = getHumanoid()
+        if h then h.PlatformStand = false end
+    end
+
+    for _, folder in ipairs(state.testFolders) do
+        if folder and folder.Parent then folder:Destroy() end
+    end
+    table.clear(state.testFolders)
+
+    restoreVisuals()
+
+    if Workspace.CurrentCamera then
+        Workspace.CurrentCamera.FieldOfView = state.originalFOV
+    end
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam"))
+            and obj:GetAttribute("NeonHubPreviousEnabled") ~= nil then
+            obj.Enabled = obj:GetAttribute("NeonHubPreviousEnabled")
+            obj:SetAttribute("NeonHubPreviousEnabled", nil)
+        end
+    end
+
+    if rainFolder and rainFolder.Parent then rainFolder:Destroy() end
+    if gripFolder and gripFolder.Parent then gripFolder:Destroy() end
+    if visualsFolder and visualsFolder.Parent then visualsFolder:Destroy() end
+
+    if trainAddedConnection then trainAddedConnection:Disconnect() end
+    if trainRemovingConnection then trainRemovingConnection:Disconnect() end
+
+    for _, c in ipairs(connections) do
+        pcall(function() c:Disconnect() end)
+    end
+    gui:Destroy()
+end
+
+button(settings, "CLEANUP & CLOSE HUB", cleanup)
+
+--==============================================================
+-- KEY GATE - CONTROLS ARE ABOVE BACKGROUND
+--==============================================================
+local keyFrame = Instance.new("Frame")
+keyFrame.Name = "KeyGate"
+keyFrame.Size = UDim2.fromOffset(360, 230)
+keyFrame.Position = UDim2.new(0.5, -180, 0.5, -115)
+keyFrame.BackgroundColor3 = CONFIG.Background
+keyFrame.BorderSizePixel = 0
+keyFrame.Active = true
+keyFrame.ZIndex = 10
+keyFrame.Parent = gui
+round(keyFrame, 14)
+outline(keyFrame, CONFIG.Accent, 1.5, 0.12)
+
+local keyTitle = label(keyFrame, "NEON HUB", UDim2.new(1, -40, 0, 36), UDim2.new(0, 20, 0, 18), 22, CONFIG.AccentLight, true)
+keyTitle.ZIndex = 11
+
+local keySubtitle = label(keyFrame, "PREMIUM ACCESS  /  ENTER YOUR KEY", UDim2.new(1, -40, 0, 22), UDim2.new(0, 20, 0, 55), 9, CONFIG.Muted, true)
+keySubtitle.ZIndex = 11
+
+local keyBox = input(keyFrame, "Access key", "")
+keyBox.Position = UDim2.new(0, 20, 0, 94)
+keyBox.Size = UDim2.new(1, -40, 0, 38)
+keyBox.ZIndex = 12
+
+local keyStatus = label(keyFrame, "", UDim2.new(1, -40, 0, 20), UDim2.new(0, 20, 0, 137), 10, CONFIG.Red)
+keyStatus.ZIndex = 12
+
+local unlockButton = button(keyFrame, "UNLOCK NEON HUB", nil, 36)
+unlockButton.Position = UDim2.new(0, 20, 0, 169)
+unlockButton.Size = UDim2.new(1, -40, 0, 36)
+unlockButton.ZIndex = 12
+
+local unlocked = false
+local function unlock()
+    if unlocked then return end
+
+    local entered = string.upper((keyBox.Text or ""):gsub("%s+", ""))
+    local validKey = entered == CONFIG.Key
+    local validUser = CONFIG.AllowedUserId == 0 or CONFIG.AllowedUserId == player.UserId
+    local validExpiry = CONFIG.ExpiresAt == 0 or os.time() <= CONFIG.ExpiresAt
+
+    if validKey and validUser and validExpiry then
+        unlocked = true
+        keyStatus.Text = "ACCESS GRANTED"
+        keyStatus.TextColor3 = CONFIG.Green
+        keyFrame.Visible = false
+        main.Visible = true
+        showPage("HOME")
+        notify("NEON HUB", "Welcome, " .. player.DisplayName)
+    else
+        keyStatus.Text = "Invalid key, account or expiry"
+        keyStatus.TextColor3 = CONFIG.Red
+        keyBox.Text = ""
+        keyBox:CaptureFocus()
+    end
+end
+
+unlockButton.Activated:Connect(unlock)
+keyBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then unlock() end
+end)
+
+--==============================================================
+-- LIVE MONITOR
+--==============================================================
+local frames = 0
+local last = os.clock()
+
+connect(RunService.RenderStepped, function()
+    frames += 1
+    local now = os.clock()
+
+    if now - last >= 1 then
+        local fps = frames
+        frames = 0
+        last = now
+
+        fpsLabel.Text = "FPS: " .. tostring(fps)
+
+        local ping = "--"
+        pcall(function()
+            ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) .. " ms"
+        end)
+        pingLabel.Text = "PING: " .. ping
+
+        local mem = "--"
+        pcall(function()
+            mem = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) .. " MB"
+        end)
+        memoryLabel.Text = "MEMORY: " .. mem
+
+        local elapsed = math.floor(now - startedAt)
+        sessionLabel.Text = string.format("SESSION: %02d:%02d", math.floor(elapsed / 60), elapsed % 60)
+    end
+end)
+
+--==============================================================
+-- GRIP / CHAMS HEARTBEAT
+--==============================================================
+local autoTimer = 0
+connect(RunService.Heartbeat, function(dt)
+    if autoGrip and character and character.Parent then
+        autoTimer += dt
+        if autoTimer >= 0.15 then
+            autoTimer = 0
+            handleGripSide("Left")
+            handleGripSide("Right")
+        end
+    end
+
+    autoButton.Text = autoGrip and "AUTO GRIP: ON  [H]" or "AUTO GRIP: OFF  [H]"
+    autoButton.BackgroundColor3 = autoGrip and Color3.fromRGB(90, 45, 145) or CONFIG.Panel2
+    ragdollStatus.Text = ragdoll and "RAGDOLL: ON" or "RAGDOLL: OFF"
+
+    local count = 0
+    for folder in pairs(trainRoots) do
+        if isValidRoot(folder) then count += 1 end
+    end
+    trainCountLabel.Text = "TRAINS FOUND: " .. count
+
+    if visualsDirty then updateVisuals() end
+    updateAnimatedVisuals()
+end)
+
+--==============================================================
+-- GLOBAL KEYBINDS
+--==============================================================
+connect(UIS.InputBegan, function(inputObject, processed)
+    if inputObject.KeyCode == CONFIG.ToggleKey then
+        if UIS:GetFocusedTextBox() then return end
+        gui.Enabled = not gui.Enabled
+        return
+    end
+
+    if processed or UIS:GetFocusedTextBox() then return end
+
+    if inputObject.KeyCode == Enum.KeyCode.H then
+        setAutoGrip(not autoGrip)
+    elseif inputObject.KeyCode == Enum.KeyCode.G and not autoGrip then
+        handleRagdoll()
+    end
+end)
+
+--==============================================================
+-- RESPAWN
+--==============================================================
+connect(player.CharacterRemoving, function()
+    setAutoGrip(false)
+    releaseAll()
+    stopFly(true)
+end)
+
+connect(player.CharacterAdded, function(newCharacter)
+    setAutoGrip(false)
+    releaseAll()
+    stopFly(true)
+
+    task.wait(0.5)
+    setCharacter(newCharacter)
+
+    ragdoll = false
+    active.Left = false
+    active.Right = false
+    if flyToggle then flyToggle.Set(false, true) end
+end)
+
+--==============================================================
+-- INITIALIZE
+--==============================================================
+startTracking()
+updateVisuals()
+showPage("HOME")
+
+notify("NEON HUB", "Loaded. Demo key: " .. CONFIG.Key)
+print("[NEON HUB v6.0] Combined build loaded")
